@@ -349,3 +349,63 @@ def test_records_from_before_2_0_get_a_configuration(monkeypatch):
     assert migrated["workflow_state"] is None
     with database.get_session() as s:
         assert s.get(ServerRecord, old["id"]).config_schema == database.CONFIG_SCHEMA
+
+
+def test_product_without_options_round_trips(svc):
+    """What was stored evaluates the same when read back (no stray keys)."""
+    alice = actor("alice", "requester")
+    saved = svc.save_configuration({"product": "atlas-server", "values": {
+        "name": "p-rack-01", "environment": "campus:prod", "platform": "atlas-1"}}, alice)
+    assert saved["evaluation"]["orderable"] is True and "options" not in saved["server"]["config"]
+    assert saved["server"]["config"]["total_cores"] == 48
+    again = svc.evaluate_stored(saved["server"]["id"], alice)["evaluation"]
+    assert again["orderable"] is True and again["revision"] == saved["evaluation"]["revision"]
+
+
+def test_stored_selection_does_not_freeze_derived_options(svc):
+    alice = actor("alice", "requester")
+    gold = {**VALID_SERVER, "service_class": "gold", "options": ["backup-basic"]}
+    saved = _save(svc, alice, gold)
+    assert saved["evaluation"]["derived"]["options"]["effective"] == ["monitoring", "backup-basic", "patch-service"]
+    assert saved["server"]["config"]["options"] == ["backup-basic"]
+    silver = svc.save_configuration({"values": {**gold, "service_class": "silver"}, "expected_revision": 1},
+                                    alice, saved["server"]["id"])
+    assert silver["evaluation"]["derived"]["options"]["effective"] == ["monitoring", "backup-basic"]
+
+
+def test_change_of_a_server_in_operation_restarts_the_workflow(svc):
+    from app.controller.configuration import ConflictError
+
+    alice, rita, olga = actor("alice", "requester"), actor("rita", "reviewer"), actor("olga", "order-desk")
+    sid = _save(svc, alice)["server"]["id"]
+    svc.run_transition(sid, "submit", alice)
+    svc.run_transition(sid, "reserve", rita)
+    svc.add_evidence(sid, "budget-release", "DOC-1", olga)
+    svc.run_transition(sid, "order", olga)
+    ordered = svc.get_server(sid)
+    # Ordered but not yet in operation: no operation starts here, nothing can be edited.
+    with pytest.raises(ConflictError) as closed:
+        svc.save_configuration({"values": VALID_SERVER, "expected_revision": ordered["revision"]}, alice, sid)
+    assert closed.value.details["code"] == "NOT_EDITABLE"
+    svc.run_transition(sid, "go-live", olga)
+    active = svc.get_server(sid)
+    assert active["status"] == "active" and active["lifecycle"]["baseline"]["vcpu"] == 4
+    form = svc.configurator_form({"server_id": sid}, alice)
+    assert [o["id"] for o in form["operations"] if o["available"]] == ["change", "decommission"]
+
+    bigger = {**VALID_SERVER, "vcpu": 8, "ram": "32 GiB",
+              "disks": [{"id": "sys", "tier": "standard", "size": "80 GiB", "role": "system"}]}
+    changed = svc.save_configuration({"operation": "change", "values": bigger,
+                                      "expected_revision": active["revision"]}, alice, sid)
+    assert changed["server"]["workflow_state"] == "draft" and changed["evaluation"]["operation"] == "change"
+    assert changed["evaluation"]["orderable"] is True
+    assert "vs-no-downsize-disks" in {c["id"] for c in changed["evaluation"]["checks"] if c["outcome"] == "passed"}
+    # Compared with the configuration in operation, shrinking the disk is refused.
+    smaller = {**bigger, "disks": [{"id": "sys", "tier": "standard", "size": "20 GiB", "role": "system"}]}
+    shrunk = svc.configurator_evaluate({"server_id": sid, "operation": "change", "values": smaller}, alice)
+    assert "DECREASE_NOT_ALLOWED" in {c["code"] for c in shrunk["checks"] if c["outcome"] == "failed"}
+    # The operating system was locked by the first order; the change workflow starts with fresh locks
+    # but the catalog rule still forbids changing it.
+    other_os = svc.configurator_evaluate({"server_id": sid, "operation": "change",
+                                          "values": {**bigger, "os_family": "pane"}}, alice)
+    assert "CHANGE_NOT_ALLOWED" in {c["code"] for c in other_os["checks"] if c["outcome"] == "failed"}

@@ -631,7 +631,12 @@ class _Run:
         # one executed check must have passed and nothing may be open.
         orderable = (completeness == "complete" and not blockers and "passed" in outcomes
                      and self.product is not None)
-        values = to_plain({k: v for k, v in self.values.items() if not (is_gap(v) and v.kinds == {"missing"})})
+        values = to_plain({k: v for k, v in self.values.items()
+                           if k != OPTIONS_FIELD and not (is_gap(v) and v.kinds == {"missing"})})
+        if (self.product or {}).get("options"):
+            # The stored selection is what the user chose; included and derived
+            # options are recomputed on every evaluation (see derived.options).
+            values[OPTIONS_FIELD] = list(self.options["selected"])
         objects = {}
         for role, ids in ((self.product or {}).get("objects") or {}).items():
             objects[role] = [to_plain(runner.services.lookup("objects", str(i))) for i in ids]

@@ -611,11 +611,17 @@ class ConfigurationMixin:
         if record is not None and workflow is not None:
             state = wf.current_state(catalog, workflow, self._instance(record), now)["state"]
             spec = wf.state_of(workflow, state) or {}
-            changing_operation = bool(lifecycle.get("state")) and operation != lifecycle.get("operation")
-            if spec.get("editable", True) is False and not changing_operation and not spec.get("lifecycle_state"):
+            # A new operation (for example a change of a server in operation)
+            # starts the workflow again — but only an operation the catalog
+            # allows from the server's lifecycle state.
+            lifecycle_state = self._lifecycle_state(record)
+            wanted = catalog.get("operations", operation) or {}
+            starts_new = (lifecycle_state != "none" and state != str(workflow["initial"])
+                          and lifecycle_state in map(str, wanted.get("from_states") or ()))
+            if spec.get("editable", True) is False and not starts_new:
                 raise ConflictError(f"The configuration cannot be edited in the state '{state}'.",
                                     code="NOT_EDITABLE", state=state)
-            restart = changing_operation or (bool(spec.get("lifecycle_state")) and state != str(workflow["initial"]))
+            restart = starts_new
         request = self._request_for(base, actor, now, values=payload.get("values") or {}, operation=operation,
                                     product_id=product_id, confirmations=payload.get("confirmations") or ())
         if record is not None and record.get("config") and not actor.is_admin:
