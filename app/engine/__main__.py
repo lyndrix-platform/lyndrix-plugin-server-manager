@@ -41,6 +41,26 @@ def _load(directory: str, as_json: bool, run_tests: bool | None = False):
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run a command. Problems with input files are reported, never raised."""
+    try:
+        return _main(argv)
+    except CatalogError as exc:
+        for diagnostic in exc.diagnostics:
+            print(diagnostic)
+        return 1
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        print(f"error: {exc.__class__.__name__}: {exc}")
+        return 1
+
+
+def _request(path: str) -> dict:
+    data = read_document(Path(path)).data
+    if not isinstance(data, dict):
+        raise ValueError(f"'{path}' must contain a mapping (product, operation, values, context)")
+    return data
+
+
+def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.engine", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--json", action="store_true", help="machine-readable output")
@@ -75,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
         before, after = _load(args.before, args.json), _load(args.after, args.json)
         if before is None or after is None:
             return 1
-        request = read_document(Path(args.request)).data
+        request = _request(args.request)
         print(json.dumps(to_plain(Engine(before).compare(Engine(after), request)), indent=2, default=str))
         return 0
     catalog = _load(args.directory, args.json)
@@ -97,12 +117,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if report is None or report["ok"] else 1
     if args.command == "test":
         report = run_catalog_tests(catalog, extra_files=args.file, only=args.id or None)
+        unknown = sorted(set(args.id) - {r["id"] for r in report["results"]})
+        if unknown:
+            print(f"error: no test with id {', '.join(unknown)}")
+            return 1
         if args.json:
             print(json.dumps(report, indent=2, default=str))
         else:
             _print_report(report)
         return 0 if report["ok"] else 1
-    request = read_document(Path(args.request)).data
+    request = _request(args.request)
     print(json.dumps(to_plain(Engine(catalog).evaluate(request)), indent=2, default=str))
     return 0
 

@@ -146,7 +146,7 @@ class _Run:
         self.checks.extend(normalizer.findings)
         selected = raw.get(OPTIONS_FIELD) if isinstance(raw, Mapping) and reserved else None
         if selected is not None and not (isinstance(selected, list) and all(isinstance(o, (str, int)) for o in selected)):
-            self.add("options", "option", "failed", code="FIELD_TYPE", message="'options' must be a list of option ids.",
+            self.add("options:type", "option", "failed", code="FIELD_TYPE", message="'options' must be a list of option ids.",
                      paths=[f"input.{OPTIONS_FIELD}"])
             selected = []
         self.options["selected"] = [str(o) for o in selected or ()]
@@ -172,7 +172,8 @@ class _Run:
                                        "message": f"The {origin} of '{field_id}' is not a valid value.", "path": field_id})
             return
         self.values[field_id] = value
-        self.defaults_applied.append(field_id)
+        if field_id not in self.defaults_applied:
+            self.defaults_applied.append(field_id)
 
     def build_runner(self) -> None:
         roots: dict[str, Any] = {
@@ -223,12 +224,14 @@ class _Run:
             self.roots["variant"] = self.variant
             self.add("variant", "variant", "passed", code="VARIANT", paths=keys,
                      details={"variant": str(self.variant["id"])})
+            # A variant is more specific than the field: its defaults and fixed
+            # values replace a generic field default (never something the user entered).
             for key, raw in (self.variant.get("defaults") or {}).items():
-                if self._absent(key):
+                if self._absent(key) or key in self.defaults_applied:
                     self._apply_default(self.field_map()[key], raw, "variant default")
             for key, raw in (self.variant.get("fixed") or {}).items():
                 field = self.field_map()[key]
-                if self._absent(key):
+                if self._absent(key) or key in self.defaults_applied:
                     self._apply_default(field, raw, "bundle value")
                     continue
                 try:
@@ -663,6 +666,30 @@ class _Run:
         }
 
 
+def redact_result(catalog: Catalog, result: Mapping[str, Any], hidden: Iterable[str]) -> dict:
+    """An evaluation result without the values of fields of hidden classifications.
+
+    Besides ``values`` the texts derived from such a field are removed too: a
+    check message or detail may quote the value it judged.
+    """
+    hidden = set(map(str, hidden))
+    product = catalog.get("products", result.get("product"))
+    if not hidden or product is None:
+        return dict(result)
+    fields = product.get("fields") or ()
+    secret = [str(f["id"]) for f in fields if str(f.get("classification", "")) in hidden]
+    checks = []
+    for check in result["checks"]:
+        if any(_concerns(check["paths"], name) for name in secret):
+            check = {k: v for k, v in check.items() if k not in ("details", "suggestions")}
+            check["message"] = "" if check["outcome"] == "passed" else "A restricted field does not satisfy this check."
+        checks.append(check)
+    return {**result, "checks": checks,
+            "values": filter_classified(catalog, fields, result["values"], hidden),
+            "field_states": {k: v for k, v in result.get("field_states", {}).items()
+                             if k.split(".")[0].split("[")[0] not in secret}}
+
+
 class Engine:
     """Evaluation service bound to one immutable catalog snapshot."""
 
@@ -695,6 +722,9 @@ class Engine:
         except EvalError as exc:  # budget exceeded and similar
             assert run.runner is not None
             run.runner.error("engine", exc)
+        except RecursionError:
+            assert run.runner is not None
+            run.runner.error("engine", EvalError("LIMIT_DEPTH", "evaluation nested too deeply"))
         return run, run.assemble(price and focus is None)
 
     def export(self, export_id: str, request: Mapping[str, Any], *, record: Mapping[str, Any] | None = None,
@@ -724,8 +754,9 @@ class Engine:
                 exported[str(behaviour.get("name") or field_id)] = visible[field_id]
         roots: dict[str, Any] = {
             "input": visible, "exported": exported,
-            "result": {**result, "values": {k: v for k, v in filter_classified(
-                self.catalog, fields, result["values"], excluded).items() if k in visible or k not in run.values}},
+            "result": (lambda safe: {**safe, "values": {
+                k: v for k, v in safe["values"].items() if k in visible or k not in run.values}})(
+                redact_result(self.catalog, result, excluded)),
             "derived": run.derived, "context": run.context, "product": run.product or {},
             "variant": run.variant or {}, "catalog": self.catalog.describe(),
             "record": dict(record or {}), "records": list(records or ()),
@@ -835,7 +866,8 @@ class Engine:
             result["choices"].append({
                 **{k: v for k, v in candidate.items() if k != "undetermined"},
                 "available": not reasons, "reasons": reasons, "approval_required": approval and not reasons,
-                "undetermined": sorted(set(undetermined)),
+                # Paths whose missing input leaves this choice undecided ("*" = its own selection source).
+                "undetermined": sorted(set(undetermined) | ({"*"} if candidate.get("undetermined") else set())),
             })
         return result
 
@@ -925,7 +957,7 @@ class Engine:
                 "visible": state.get("visible", True) and flag(layout.get("visible"), True),
                 "editable": state.get("editable", True) and flag(layout.get("editable"), True)
                             and field["type"] != "computed",
-                "required": state.get("required", False),
+                "required": state.get("required", field.get("required") is True),
                 "messages": [m for p, ms in by_path.items() if _concerns([p], path) for m in ms],
             }
             if top:

@@ -57,7 +57,7 @@ products:
           per_socket: {div: [$input.dimm_count, $input.sockets]}
         expose: [per_socket]
         steps:
-          - assert: {is_set: $row}
+          - assert: {ne: [$row, null]}
             code: POPULATION_NOT_DEFINED
             message: "{input.dimm_size} GiB modules are not offered for {input.platform}."
           - assert: {eq: [{mod: [$input.dimm_count, $input.sockets]}, 0]}

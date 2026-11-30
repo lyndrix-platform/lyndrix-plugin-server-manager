@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 from typing import Any, Iterable, Mapping
 
 import yaml
@@ -21,7 +22,8 @@ from .rules import RuleRunner
 from .values import Quantity, is_gap, is_number, round_decimal, to_decimal, to_plain
 
 CONTENT_TYPES = {"json": "application/json", "yaml": "application/yaml", "csv": "text/csv"}
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t")
+_NUMBER = re.compile(r"^-?\d+(\.\d+)?$")
 
 
 def filter_classified(catalog: Catalog, fields: Iterable[Mapping[str, Any]], values: Any,
@@ -79,9 +81,12 @@ def _csv_text(value: Any) -> str:
         value = "; ".join(_csv_text(v) for v in value)
     elif isinstance(value, Mapping):
         value = json.dumps(value, sort_keys=True, default=str)
-    text = str(value)
-    # Spreadsheet programs execute cells that start like a formula.
-    if isinstance(value, str) and text.startswith(_FORMULA_PREFIXES):
+    # One record per line: line breaks inside a cell become a space, so no
+    # reader can take the rest of a cell for a new row.
+    text = " ".join(str(value).splitlines()) if isinstance(value, str) else str(value)
+    # Spreadsheet programs execute cells that start like a formula. Plain
+    # numbers (also negative, also formatted ones) are left alone.
+    if isinstance(value, str) and not _NUMBER.match(text) and text.startswith(_FORMULA_PREFIXES):
         text = "'" + text
     return text
 
@@ -121,12 +126,16 @@ def render_export(catalog: Catalog, export_id: str, roots: Mapping[str, Any], co
                     continue
             scoped.append(loc)
         for sort in reversed(profile.get("sort_by") or ()):
-            def key(loc: Mapping[str, Any], sort=sort) -> tuple:
+            units: dict[str, str] = {}
+
+            def key(loc: Mapping[str, Any], sort=sort, units=units) -> tuple:
                 value = runner.eval(sort["value"], loc)
                 if is_gap(value) or value is None:
                     return (1, "")
                 if isinstance(value, Quantity):
-                    value = value.value
+                    # Compare quantities in one unit — the first one seen.
+                    target = units.setdefault("unit", value.unit)
+                    value = runner.services.units.convert(value, target).value
                 return (0, to_decimal(value)) if is_number(value) else (0, str(value))
             scoped.sort(key=key, reverse=bool(sort.get("desc", False)))
         rows = []

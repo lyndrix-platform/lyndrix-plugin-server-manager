@@ -94,7 +94,7 @@ templates:
         value: {arg: value}
         row: {table_lookup: {table: {arg: table}, keys: {arg: keys}}}
       steps:
-        - assert: {is_set: $row}
+        - assert: {ne: [$row, null]}
           code: NO_MATCHING_ROW
           message: "No size range is defined for this combination."
         - assert: {ge: [$value, {get: [$row, {arg: min_field}]}]}
@@ -214,7 +214,7 @@ templates:
     rule:
       scope: server
       let: {row: {table_lookup: {table: {arg: table}, keys: {arg: keys}}}}
-      assert: {is_set: $row}
+      assert: {ne: [$row, null]}
       code: INCOMPATIBLE
       message: "This combination is not supported."
 

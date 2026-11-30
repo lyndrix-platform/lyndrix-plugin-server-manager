@@ -103,7 +103,7 @@ DOMAIN = Obj({
 CHECK = Obj({
     "id": Ident(), "when": Expr("value"), "assert": Expr("value"), "message": Text, "code": Str(),
     "on_fail": ON_FAIL, "kind": Str(("limit", "recommendation", "exception")),
-}, required=("assert",))
+}, required=("assert",), validate=lambda value, path, checker: _check_approval(value, path, checker, None))
 
 _FIELD: Spec
 
@@ -180,32 +180,48 @@ def item(fields: Mapping[str, Spec], required: tuple = (), **kwargs: Any) -> Obj
 RULE_VARS = ("item", "item_index", "value", "args")
 
 
+def _check_approval(level: Mapping, path: tuple, checker: Checker, parent: Mapping | None) -> None:
+    """An outcome `requires_approval` (explicit or through `kind: exception`) must name the approval type."""
+    def setting(key: str) -> Any:
+        for source in (level, parent or {}):
+            on_fail = source.get("on_fail") if isinstance(source.get("on_fail"), Mapping) else {}
+            if key in on_fail:
+                return on_fail[key]
+        return None
+
+    outcome = setting("outcome")
+    kind = level.get("kind") or (parent or {}).get("kind")
+    declared_here = "kind" in level or "outcome" in (level.get("on_fail") or {} if isinstance(level.get("on_fail"), Mapping) else {})
+    needs = outcome == "requires_approval" or (outcome is None and kind == "exception")
+    if needs and declared_here and setting("approval") is None:
+        checker.error("MISSING_KEY", "an approvable exception needs `on_fail.approval` (an approval type)",
+                      path + ("on_fail",))
+
+
 def _check_rule(value: Mapping, path: tuple, checker: Checker) -> None:
     bodies = [key for key in ("assert", "steps", "use") if key in value]
     if not bodies:
         checker.error("MISSING_KEY", "a rule needs `assert`, `steps` or `use`", path)
     if "assert" in value and "steps" in value:
         checker.error("AMBIGUOUS_DEFINITION", "a rule has either `assert` or `steps`", path)
-    on_fail = value.get("on_fail") or {}
-    if on_fail.get("outcome") == "requires_approval" and "approval" not in on_fail:
-        checker.error("MISSING_KEY", "`outcome: requires_approval` needs `approval`", path + ("on_fail",))
+    _check_approval(value, path, checker, None)
+    for index, step in enumerate(value.get("steps") or ()):
+        if isinstance(step, Mapping):
+            _check_approval(step, path + ("steps", index), checker, value)
     # Expressions are checked here because the names they may use grow with
     # `for_each` and every `let` binding.
     names = list(RULE_VARS)
-    if "when" in value:
-        checker.expression(value["when"], path + ("when",), names)
     loop = value.get("for_each")
     if isinstance(loop, Mapping) and "over" in loop:
         checker.expression(loop["over"], path + ("for_each", "over"), names)
         bound = str(loop.get("as") or "item")
         names += [bound, f"{bound}_index"]
-        if "when" in value:
-            checker.problems[:] = [p for p in checker.problems if p[2][:len(path) + 1] != path + ("when",)]
-            checker.expression(value["when"], path + ("when",), names)
     if isinstance(value.get("let"), Mapping):
         for name, node in value["let"].items():
             checker.expression(node, path + ("let", name), names)
             names.append(str(name))
+    if "when" in value:      # may read `let` values and the loop variable
+        checker.expression(value["when"], path + ("when",), names)
     if "assert" in value:
         checker.expression(value["assert"], path + ("assert",), names)
     for index, step in enumerate(value.get("steps") or ()):

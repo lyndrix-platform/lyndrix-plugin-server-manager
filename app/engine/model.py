@@ -215,6 +215,12 @@ def resolve_intervals(runner: RuleRunner, block: Mapping[str, Any], unit: str | 
     for interval in block.get("intervals") or ():
         low = runner.eval(interval.get("min"), loc) if "min" in interval else None
         high = runner.eval(interval.get("max"), loc) if "max" in interval else None
+        # A missing key is an open end. A bound that was written (an
+        # expression) and evaluates to null is unavailable, not open.
+        if low is None and interval.get("min") is not None:
+            low = Gap("empty", "", "the lower bound of the allowed range is not defined")
+        if high is None and interval.get("max") is not None:
+            high = Gap("empty", "", "the upper bound of the allowed range is not defined")
         gaps.extend(g for g in (low, high) if is_gap(g))
         if is_gap(low) or is_gap(high):
             continue
@@ -416,8 +422,14 @@ def reference_candidates(runner: RuleRunner, field: Mapping[str, Any], siblings:
         entries = runner.evaluator.ref(f"input.{source['path']}", loc)
         if is_gap(entries) or not isinstance(entries, list):
             return []
-        return [{"id": e[key], "label": str(e.get("label") or e[key])} for e in entries
-                if isinstance(e, Mapping) and key in e and not is_gap(e[key]) and e[key] is not None]
+        out = []
+        for entry in entries:
+            if not isinstance(entry, Mapping) or key not in entry or is_gap(entry[key]) or entry[key] is None:
+                continue
+            label = entry.get("label")
+            out.append({"id": entry[key],
+                        "label": str(entry[key] if label is None or is_gap(label) or label == "" else label)})
+        return out
     out = []
     for item_id, item in runner.catalog.section(str(source["section"])).items():
         if source.get("type") and str(item.get("type")) != str(source["type"]):
@@ -425,9 +437,19 @@ def reference_candidates(runner: RuleRunner, field: Mapping[str, Any], siblings:
         candidate = runner.services.lookup(str(source["section"]), item_id)
         verdict = runner.condition(source.get("where"), {**loc, "candidate": candidate})
         if is_gap(verdict) or verdict:
-            out.append({"id": item["id"], "label": text_of(item.get("label"), runner.locale) or str(item["id"]),
-                        "description": text_of(item.get("description"), runner.locale),
-                        "undetermined": is_gap(verdict)})
+            entry = {"id": item["id"], "label": text_of(item.get("label"), runner.locale) or str(item["id"]),
+                     "description": text_of(item.get("description"), runner.locale),
+                     "undetermined": is_gap(verdict)}
+            for key in ("icon", "color", "group"):
+                if item.get(key) is not None:
+                    entry[key] = item[key]
+            if item.get("group_label") is not None:
+                entry["group_label"] = text_of(item["group_label"], runner.locale)
+            if isinstance(item.get("data"), Mapping):      # typed objects: their data for card subtitles
+                entry["data"] = to_plain(item["data"])
+            elif isinstance(item.get("attrs"), Mapping):
+                entry["data"] = to_plain(item["attrs"])
+            out.append(entry)
     return out
 
 

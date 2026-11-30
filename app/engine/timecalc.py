@@ -71,7 +71,7 @@ class Calendar:
     """Working-day calendar: weekdays plus explicit non-working dates."""
 
     def __init__(self, spec: Mapping[str, Any]) -> None:
-        days = spec.get("working_days") or WEEKDAYS[:5]
+        days = spec["working_days"] if "working_days" in spec else WEEKDAYS[:5]
         self._weekdays = {WEEKDAYS.index(d) for d in days}
         self._holidays = {parse_instant(h) for h in spec.get("holidays") or ()}
         if not self._weekdays:
@@ -148,7 +148,7 @@ def diff_duration(start: dt.date | dt.datetime, end: dt.date | dt.datetime, unit
     if unit == "days":
         return (b - a).days
     if unit == "weeks":
-        return (b - a).days // 7
+        return int((b - a).days / 7)   # whole weeks, truncated towards zero like months
     if unit in ("calendar_months", "years"):
         months = (b.year - a.year) * 12 + (b.month - a.month)
         if months > 0 and add_months(a, months) > b:

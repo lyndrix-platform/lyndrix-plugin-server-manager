@@ -143,12 +143,20 @@ def apply_transition(workflow: Mapping[str, Any], transition_id: str, instance: 
 
 def locked_changes(locked: Iterable[str], before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
     """Locked field paths whose value differs between two plain value documents."""
-    changed = []
-    for path in locked or ():
-        head = str(path).split(".")[0]
-        if before.get(head) != after.get(head):
-            changed.append(str(path))
-    return changed
+    missing = object()
+
+    def read(document: Any, path: str) -> Any:
+        value = document
+        for part in path.replace("[", ".").replace("]", "").split("."):
+            if isinstance(value, Mapping) and part in value:
+                value = value[part]
+            elif isinstance(value, (list, tuple)) and part.isdigit() and int(part) < len(value):
+                value = value[int(part)]
+            else:
+                return missing
+        return value
+
+    return [str(path) for path in locked or () if read(before, str(path)) != read(after, str(path))]
 
 
 def deadlines(catalog: Catalog, workflow: Mapping[str, Any], instance: Mapping[str, Any],

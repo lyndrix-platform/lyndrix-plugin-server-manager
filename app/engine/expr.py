@@ -43,6 +43,7 @@ from .values import (
 # ── Limits ────────────────────────────────────────────────────────────────────
 
 MAX_EXPR_DEPTH = 40
+MAX_EVAL_DEPTH = 120          # run-time nesting across chained definitions
 MAX_EXPR_NODES = 2_000
 MAX_INFIX_LENGTH = 600
 MAX_COLLECTION = 10_000
@@ -158,12 +159,26 @@ class Evaluator:
         self.services = services or Services()
         self.budget = budget or Budget()
         self._defs_in_progress: list[str] = []
+        self._depth = 0
 
     # -- core -----------------------------------------------------------------
 
     def eval(self, node: Any, loc: Mapping[str, Any] | None = None) -> Any:
         loc = loc or {}
         self.budget.tick()
+        if isinstance(node, (Mapping, list, tuple)):
+            # Nesting is bounded at run time as well: definitions chain, and
+            # data handed in as an expression is not always checked statically.
+            if self._depth >= MAX_EVAL_DEPTH:
+                raise EvalError("LIMIT_DEPTH", f"expression nested deeper than {MAX_EVAL_DEPTH}")
+            self._depth += 1
+            try:
+                return self._eval_node(node, loc)
+            finally:
+                self._depth -= 1
+        return self._eval_node(node, loc)
+
+    def _eval_node(self, node: Any, loc: Mapping[str, Any]) -> Any:
         if isinstance(node, str):
             if node.startswith("$$"):
                 return node[1:]
@@ -314,7 +329,7 @@ class Evaluator:
         if is_number(value):
             return to_decimal(value)
         if isinstance(value, (dt.date, dt.datetime)):
-            return value
+            raise EvalError("TYPE_MISMATCH", "dates take no part in arithmetic — use date_add / date_diff")
         raise EvalError("TYPE_MISMATCH", f"expected a number or quantity, got {type(value).__name__}")
 
     def same_unit(self, left: Any, right: Any) -> tuple[Any, Any]:
@@ -631,7 +646,7 @@ def _def(ev: Evaluator, arg: Any, loc: Mapping) -> Any:
     name = str(arg)
     if name in ev._defs_in_progress:
         raise EvalError("DEFINITION_CYCLE", f"definition '{name}' refers to itself")
-    if len(ev._defs_in_progress) >= MAX_EXPR_DEPTH:
+    if len(ev._defs_in_progress) >= 16:
         raise EvalError("LIMIT_DEPTH", "definitions nested too deeply")
     ev._defs_in_progress.append(name)
     try:
@@ -660,6 +675,30 @@ def _lookup(ev: Evaluator, arg: Mapping, loc: Mapping) -> Any:
         shown = f"{shown}.{part}"
         item = ev.step(item, part, shown)
     return item
+
+
+@op("dimension", "data",
+    "A value of a declared dimension (its label, attrs, …), or one field of it. Unknown value → missing.",
+    form="named", lazy=True, params={"dimension": "const", "value": "expr", "field": "const?"},
+    example="{dimension: {dimension: os-family, value: $input.os_family, field: attrs.kernel}}")
+def _dimension(ev: Evaluator, arg: Mapping, loc: Mapping) -> Any:
+    wanted = ev.eval(arg["value"], loc)
+    if is_gap(wanted):
+        return wanted
+    if wanted is None:
+        return Gap("empty")
+    name = str(arg["dimension"])
+    spec = ev.services.lookup("dimensions", name)
+    shown = f"catalog.dimensions.{name}.{wanted}"
+    entry = next((v for v in (spec or {}).get("values") or () if ev.equal(v["id"], wanted)), None)
+    if entry is None:
+        return Gap("missing", shown, f"'{wanted}' is not a value of the dimension '{name}'")
+    if arg.get("field") is None:
+        return entry
+    for part in split_path(str(arg["field"])):
+        shown = f"{shown}.{part}"
+        entry = ev.step(entry, part, shown)
+    return entry
 
 
 @op("get", "data", "Field of a mapping or element of a list, with an optional default.",
@@ -801,7 +840,7 @@ def _count_distinct(ev: Evaluator, arg: Any, loc: Mapping | None = None) -> Any:
 
 @op("first", "collections", "First element (matching `where`), or null when there is none.",
     form="flex", params={**_BINDER, "where": "bound?"},
-    example="{first: {over: $table.rows, as: r, where: {le: [$input.cpu, $r.cpu_max]}}}")
+    example="{first: {over: $input.disks, as: d, where: {eq: [$d.role, system]}}}")
 def _first(ev: Evaluator, arg: Any, loc: Mapping | None = None) -> Any:
     items = _listy(arg) if loc is None else _filter(ev, arg, loc)
     if is_gap(items):
@@ -1193,6 +1232,8 @@ def check_pattern(pattern: str) -> str | None:
                 problem = walk(body, in_repeat or unbounded)
             elif name == "SUBPATTERN":
                 problem = walk(argument[-1], in_repeat)
+            elif name == "ATOMIC_GROUP":
+                problem = walk(argument, in_repeat)
             elif name == "BRANCH":
                 problem = next((p for p in (walk(branch, in_repeat) for branch in argument[1]) if p), None)
             else:
@@ -1516,7 +1557,8 @@ _REF_OPS = {"param": "parameters", "def": "definitions"}
 _CONST_REFS = {("in_window", "window"): "windows", ("matches_format", "format"): "formats",
                ("table_lookup", "table"): "tables", ("table_rows", "table"): "tables",
                ("date_add", "calendar"): "calendars", ("date_diff", "calendar"): "calendars",
-               ("convert", "to"): "units", ("magnitude", "unit"): "units"}
+               ("convert", "to"): "units", ("magnitude", "unit"): "units",
+               ("dimension", "dimension"): "dimensions"}
 
 
 def check_expr(node: Any, known_vars: Iterable[str] = (), path: tuple = ()) -> tuple[list[Problem], list[Reference]]:
@@ -1740,8 +1782,13 @@ def parse_infix(text: Any) -> Any:
     try:
         tree = ast.parse(text.strip(), mode="eval")
     except SyntaxError as exc:
-        raise EvalError("INVALID_EXPRESSION", f"cannot parse '{text}': {exc.msg}") from exc
-    return _from_ast(tree.body)
+        raise EvalError("INVALID_EXPRESSION", f"cannot parse the infix expression: {exc.msg}") from exc
+    except (ValueError, RecursionError, MemoryError) as exc:   # NUL bytes, absurd nesting
+        raise EvalError("INVALID_EXPRESSION", "cannot parse the infix expression") from exc
+    try:
+        return _from_ast(tree.body)
+    except RecursionError as exc:
+        raise EvalError("EXPR_TOO_DEEP", "infix expression nested too deeply") from exc
 
 
 def _ref_path(node: ast.AST) -> str | None:
@@ -1804,6 +1851,8 @@ def _from_ast(node: ast.AST) -> Any:
         name = node.func.id
         if name not in OPS:
             raise EvalError("UNKNOWN_OPERATOR", f"unknown operator '{name}'")
+        if any(kw.arg is None for kw in node.keywords) or any(isinstance(a, ast.Starred) for a in node.args):
+            raise EvalError("INVALID_EXPRESSION", f"`{name}`: argument unpacking is not supported")
         if node.keywords:
             if node.args:
                 raise EvalError("INVALID_EXPRESSION", f"`{name}`: mix of positional and named arguments")

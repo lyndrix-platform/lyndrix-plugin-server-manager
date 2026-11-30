@@ -646,6 +646,16 @@ def _check_tables(build: _Build) -> None:
             for key in keys:
                 if key not in row:
                     build.error("MISSING_KEY", f"table row has no value for key '{key}'", "tables", table_id, ("rows", index))
+            for key_spec in table["keys"]:
+                cell = row.get(str(key_spec["id"]))
+                kind = key_spec["match"]
+                fits = (not isinstance(cell, (dict, list)) or cell == "*" or (kind == "range" and isinstance(cell, dict))
+                        or (kind == "set" and isinstance(cell, list)))
+                if cell is not None and not fits:
+                    build.error("INVALID_VALUE",
+                                f"key '{key_spec['id']}' is declared `match: {kind}` but the row holds a "
+                                f"{'range' if isinstance(cell, dict) else 'list'}", "tables", table_id,
+                                ("rows", index, str(key_spec["id"])))
             cell_problem = next((k for k in keys if isinstance(row.get(k), dict)
                                  and not ({"min", "max"} & set(row[k]))), None)
             if cell_problem:
@@ -818,6 +828,10 @@ def _check_misc(build: _Build) -> None:
             continue
         declared = {str(f["id"]): f for f in spec.get("fields") or ()}
         data = obj.get("data") or {}
+        for key in ("id", "type", "label"):
+            if key in declared:
+                build.error("RESERVED_KEY", f"an object type cannot declare the field '{key}'; "
+                            "it is the object's own key", "types", str(obj["type"]))
         for key in data:
             if key not in declared:
                 build.error("UNDECLARED_FIELD", f"'{key}' is not a field of type '{obj['type']}'",
@@ -1034,10 +1048,15 @@ def load_catalog(directory: str | Path, *, run_tests: bool | None = None) -> Cat
     manifest, manifest_doc = loaded
     _load_builtin(build)
     files = _read_files(build, manifest, manifest_doc)
+    if build.failed:
+        # Structure first: the later passes rely on well-formed items.
+        raise CatalogError(build.diagnostics)
     raw = {name: [thaw(item) for item_id, item in items.items() if not item_id.startswith(RESERVED_PREFIXES)]
            for name, items in build.sections.items()}
     _expand_products(build)
     _expand_rules(build)
+    if build.failed:
+        raise CatalogError(build.diagnostics)
     _check_misc(build)
     _check_tables(build)
     _check_options(build)

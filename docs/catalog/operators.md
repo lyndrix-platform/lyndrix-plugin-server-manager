@@ -55,6 +55,7 @@ Generated from the operator registry (`python -m app.engine operators`). An oper
 | Operator | Arguments | Meaning | Example |
 |---|---|---|---|
 | `def` | single operand | A named, reusable expression from the `definitions` section. | `{def: total_disk_capacity}` |
+| `dimension` | `dimension`, `value`, `field` (optional) | A value of a declared dimension (its label, attrs, …), or one field of it. Unknown value → missing. | `{dimension: {dimension: os-family, value: $input.os_family, field: attrs.kernel}}` |
 | `entries` | single operand | A mapping as a list of `{key, value}` objects (sorted by key). | `{entries: $product.limits}` |
 | `get` | 2–3 operands | Field of a mapping or element of a list, with an optional default. | `{get: [$row.limits, $input.os, null]}` |
 | `has` | 2 operands | True when a mapping has the key. | `{has: [$row.limits, $input.os]}` |
@@ -71,7 +72,7 @@ Generated from the operator registry (`python -m app.engine operators`). An oper
 | `count` | one list, or `over`, `as` (optional), `where` (optional) | Number of elements (optionally only those matching `where`). | `{count: {over: $input.disks, as: d, where: {eq: [$d.tier, fast]}}}` |
 | `count_distinct` | one list, or `over`, `as` (optional), `value`, `where` (optional) | Number of different values. | `{count_distinct: {over: $input.disks, as: d, value: $d.product}}` |
 | `filter` | `over`, `as` (optional), `where` | Elements for which `where` is true. | `{filter: {over: $input.disks, as: d, where: {eq: [$d.tier, fast]}}}` |
-| `first` | one list, or `over`, `as` (optional), `where` (optional) | First element (matching `where`), or null when there is none. | `{first: {over: $table.rows, as: r, where: {le: [$input.cpu, $r.cpu_max]}}}` |
+| `first` | one list, or `over`, `as` (optional), `where` (optional) | First element (matching `where`), or null when there is none. | `{first: {over: $input.disks, as: d, where: {eq: [$d.role, system]}}}` |
 | `flatten` | single operand | One list out of a list of lists. | `{flatten: {map: {over: $input.nodes, as: n, value: $n.disks}}}` |
 | `group_by` | `over`, `as` (optional), `key` | Group elements by a key → list of `{key, items}` in first-seen order. | `{group_by: {over: $input.disks, as: d, key: $d.product}}` |
 | `len` | single operand | Length of a list, mapping or string. | `{len: $input.disks}` |

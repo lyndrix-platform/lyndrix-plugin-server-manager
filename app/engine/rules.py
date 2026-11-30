@@ -17,7 +17,7 @@ import json
 from typing import Any, Iterable, Mapping
 
 from .diagnostics import EvalError
-from .expr import Budget, Evaluator, Services, render_message
+from .expr import Budget, Evaluator, Services, collect_refs, render_message
 from .loader import Catalog
 from .timecalc import add_duration, compare, parse_instant
 from .values import Gap, is_gap, to_plain
@@ -113,7 +113,7 @@ class EngineServices(Services):
             return None
         item = self.catalog.get(section, item_id)
         if item is not None and section == "objects":
-            return {"id": item["id"], "type": item["type"], "label": item.get("label"), **(item.get("data") or {})}
+            return {**(item.get("data") or {}), "id": item["id"], "type": item["type"], "label": item.get("label")}
         return item
 
     def format(self, name: str) -> Mapping[str, Any]:
@@ -262,6 +262,10 @@ class RuleRunner:
                                     message=f"{title}: the basis of this rule is marked '{status}'.",
                                     paths=paths, scope=scope)]
             looped = "for_each" in rule   # then `when` is judged per element
+            lets = set(map(str, rule.get("let") or ()))
+            uses_let = bool(lets) and any(ref.split(".")[0].split("[")[0] in lets for ref in collect_refs(rule.get("when")))
+            if uses_let and not looped:
+                self._bind_lets(rule, loc)   # the condition reads intermediate values
             for condition in (applies_to.get("when"), None if looped else rule.get("when")):
                 verdict = self.condition(condition, loc)
                 if is_gap(verdict):
@@ -281,6 +285,8 @@ class RuleRunner:
             for index, entry in enumerate(items):
                 inner = self.evaluator.bind(loc, name, entry, index, origin)
                 item_paths = paths + ([f"{origin}[{index}]"] if origin else [])
+                if uses_let:
+                    self._bind_lets(rule, inner)
                 verdict = self.condition(rule.get("when"), inner)
                 if is_gap(verdict):
                     results.append({**self.from_gap(f"{rule_id}[{index}]", source, verdict, paths=item_paths,
@@ -298,10 +304,14 @@ class RuleRunner:
             self.error(f"{source}:{rule_id}", exc)
             return []
 
+    def _bind_lets(self, rule: Mapping[str, Any], loc: dict[str, Any]) -> None:
+        for name, node in (rule.get("let") or {}).items():
+            if name not in loc:
+                loc[name] = self.eval(node, loc)
+
     def _run_body(self, rule: Mapping[str, Any], check_id: str, source: str, loc: dict[str, Any],
                   paths: list[str], scope: str, title: str, **extra: Any) -> dict:
-        for name, node in (rule.get("let") or {}).items():
-            loc[name] = self.eval(node, loc)
+        self._bind_lets(rule, loc)
         steps = rule.get("steps") or [{"assert": rule.get("assert")}]
         details = {name: to_plain(loc.get(name)) for name in rule.get("expose") or ()}
         if details:
@@ -327,6 +337,8 @@ class RuleRunner:
                                  effect=on_fail["effect"], code=code or "RULE_FAILED", message=message,
                                  paths=step_paths, scope=scope, **extra)
             if on_fail["outcome"] == "requires_approval":
+                if not on_fail.get("approval"):
+                    raise EvalError("APPROVAL_TYPE_MISSING", f"'{check_id}' needs an approval type")
                 result["approval"] = {"type": str(on_fail["approval"]), "subject": extra.get("rule_id", check_id)}
             suggestions = []
             for suggestion in rule.get("suggest") or ():

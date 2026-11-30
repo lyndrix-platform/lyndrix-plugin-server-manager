@@ -22,6 +22,7 @@ from core.api import get_logger
 from ..engine import CatalogError
 from ..engine import workflow as wf
 from ..engine.diagnostics import EvalError
+from ..engine.evaluate import redact_result
 from ..engine.export import filter_classified
 from ..engine.expr import display
 from ..engine.loader import Catalog
@@ -80,8 +81,8 @@ def _bound_columns(catalog: Catalog, product: Mapping[str, Any], values: Mapping
     columns: dict[str, Any] = {}
     for spec in product.get("fields") or ():
         column = spec.get("bind")
-        if not column:
-            continue
+        if not column or str(spec["id"]) not in values:
+            continue   # not part of this configuration: the column keeps its value
         value = values.get(str(spec["id"]))
         if isinstance(value, Mapping) and "$state" in value:
             value = None
@@ -489,7 +490,16 @@ class ConfigurationMixin:
         lifecycle = record.get("lifecycle") or {}
         product_id = product_id or record.get("product_id")
         product = catalog.get("products", product_id)
-        values = dict(values if values is not None else (record.get("config") or {}))
+        if values is None:
+            # Stored state: the inventory columns are the truth for the fields
+            # bound to them (records migrated from 1.x or pushed by a source
+            # have them only there).
+            values = dict(record.get("config") or {})
+            for spec in (product or {}).get("fields") or ():
+                column, field_id = spec.get("bind"), str(spec["id"])
+                if column and field_id not in values and record.get(column) not in (None, "", []):
+                    values[field_id] = record[column]
+        values = dict(values)
         operation = operation or lifecycle.get("operation") or self._default_operation(catalog, record)
         return {
             "product": product_id, "operation": operation, "values": values,
@@ -584,12 +594,7 @@ class ConfigurationMixin:
 
     def _public(self, evaluation: dict, catalog: Catalog, actor: Actor) -> dict:
         """An evaluation result as this actor may see it."""
-        hidden = self._hidden_classifications(catalog, actor)
-        product = catalog.get("products", evaluation.get("product"))
-        if hidden and product is not None:
-            evaluation = {**evaluation,
-                          "values": filter_classified(catalog, product.get("fields") or (), evaluation["values"], hidden)}
-        return evaluation
+        return redact_result(catalog, evaluation, self._hidden_classifications(catalog, actor))
 
     def _summary(self, record: Mapping[str, Any] | None) -> dict | None:
         if record is None:
