@@ -1,0 +1,65 @@
+templates:
+  # An operator-defined template built from the public building blocks.
+  - id: label-prefix
+    description: A text value must start with a prefix that depends on the environment group.
+    params:
+      value: {required: true}
+      prefix: {required: true}
+    rule:
+      scope: server
+      assert: {starts_with: [{arg: value}, {arg: prefix}]}
+      code: WRONG_PREFIX
+      message: "The name must start with '{args.prefix}'."
+
+rules:
+  - id: name-prefix-in-production
+    title: Production names carry the prefix "p-"
+    kind: recommendation
+    applies_to: {when: {ends_with: [$input.environment, ":prod"]}}
+    use: label-prefix
+    with: {value: $input.name, prefix: "p-"}
+    paths: [input.name]
+
+derivations:
+  - id: derive-storage-summary
+    applies_to: {products: [virtual-server]}
+    set:
+      storage_total: {def: total_disk_capacity}
+      storage_tiers: {def: disk_tiers}
+  - id: derive-compute-items
+    applies_to: {products: [virtual-server]}
+    items:
+      - {key: "compute", sku: "NB-CPU", label: vCPU, quantity: $input.vcpu, unit: vcpu}
+      - {key: "memory", sku: "NB-RAM", label: Memory, quantity: {magnitude: {value: $input.ram, unit: GiB}}, unit: GiB}
+      - {key: "storage", sku: "NB-STO", label: Storage, quantity: {magnitude: {value: $derived.storage_total, unit: GiB}}, unit: GiB}
+  - id: derive-ha-partner
+    applies_to: {products: [virtual-server]}
+    when: {in: [ha-pair, $input.options]}
+    set: {instances: 2}
+    items:
+      - {key: "ha-partner", sku: "NB-HA", label: Second instance (HA partner), quantity: 1}
+    relevance: [cost]
+    confirm:
+      message: "The HA pair doubles compute, memory and storage costs. Please confirm."
+      required: true
+  - id: derive-single-instance
+    applies_to: {products: [virtual-server]}
+    when: {not: {in: [ha-pair, $input.options]}}
+    set: {instances: 1}
+  - id: derive-gold-monitoring
+    applies_to: {products: [virtual-server]}
+    when: {eq: [$input.service_class, gold]}
+    options: {add: [patch-service]}
+    relevance: [service]
+  # A shared resource: ordered once per cluster, not once per member.
+  - id: derive-cluster-volume
+    applies_to: {products: [virtual-server]}
+    when: {is_set: $input.cluster}
+    items:
+      - key: "cluster-volume:{input.cluster}"
+        sku: "NB-SHV"
+        label: Shared cluster volume
+        quantity: 100
+        unit: GiB
+        scope: shared
+        share_key: {concat: ["cluster-volume:", $input.cluster]}

@@ -1,0 +1,45 @@
+exports:
+  # CSV with one line per order position.
+  - id: order-sheet
+    label: Order sheet
+    format: csv
+    roles: [order-desk, reviewer]
+    rows: {over: $result.items, as: position}
+    sort_by:
+      - {value: $position.sku}
+    columns:
+      - {name: server, value: $input.name}
+      - {name: sku, value: $position.sku}
+      - {name: position, value: $position.label}
+      - {name: quantity, value: $position.quantity}
+      - {name: unit, value: $position.unit}
+      - {name: scope, value: $position.scope}
+  # JSON document with a free structure. Confidential fields never reach it.
+  - id: configuration-document
+    label: Configuration document
+    format: json
+    exclude_classifications: [confidential]
+    document:
+      server: $input.name
+      product: $result.product
+      variant: $result.variant
+      catalog: {version: $catalog.version, hash: $catalog.hash}
+      revision: $result.revision
+      sizing:
+        vcpu: $input.vcpu
+        memory_gib: {magnitude: {value: $input.ram, unit: GiB}}
+        storage_gib: {magnitude: {value: $derived.storage_total, unit: GiB}}
+      cost_center: $input.cost_center
+      orderable: $result.orderable
+  # A list export over many stored records, grouped by environment.
+  - id: inventory-list
+    label: Inventory list
+    format: yaml
+    rows: {over: $records, as: server}
+    group_by: $server.environment_id
+    sort_by:
+      - {value: $server.name}
+    columns:
+      - {name: name, value: $server.name}
+      - {name: product, value: $server.product_id}
+      - {name: status, value: $server.status}

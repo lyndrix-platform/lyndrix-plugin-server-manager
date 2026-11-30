@@ -1,0 +1,110 @@
+operations:
+  - id: create
+    label: New server
+    from_states: [none]
+    purposes: [new_order]
+    to_state: ordered
+  - id: change
+    label: Change
+    from_states: [active]
+    purposes: [change]
+    requires_existing: true
+  - id: decommission
+    label: Decommission
+    from_states: [active]
+    approvals: [decommission-ack]
+    to_state: decommissioned
+
+approval_types:
+  # A decision taken inside the application.
+  - id: oversize-approval
+    label: Capacity approval for oversize memory
+    decision: internal_decision
+    roles: [capacity-manager]
+    evidence: optional
+    scope: {fields: [ram, vcpu, os_family, service_class]}
+    validity: {amount: 30, unit: days}
+  # A decision taken elsewhere and only documented here: an evidence reference
+  # is mandatory, whoever records it.
+  - id: budget-release
+    label: Budget release by the cost centre owner
+    decision: external_evidence
+    roles: [order-desk]
+    evidence: required
+    scope: {fields: [cost_center]}
+  - id: decommission-ack
+    label: Acknowledgement of data deletion
+    decision: acknowledgement
+    roles: [requester]
+    self_approval: true
+
+workflows:
+  - id: order-flow
+    label: Multi-stage order
+    initial: draft
+    states:
+      - {id: draft, label: Draft}
+      - {id: review, label: Technical review, editable: false}
+      # A reservation that falls back to draft when it is not ordered in time.
+      - id: reserved
+        label: Reserved
+        editable: false
+        expires: {after: {amount: 10, unit: business_days, calendar: business}, to: draft}
+      - {id: ordered, label: Ordered, editable: false, lifecycle_state: ordered}
+      - {id: active, label: In operation, lifecycle_state: active}
+      - {id: cancelled, label: Cancelled, final: true, editable: false}
+    transitions:
+      - id: submit
+        label: Submit for review
+        from: [draft]
+        to: review
+        roles: [requester]
+        requires: {evaluation: complete}
+        lock: [os_family, environment]
+      - id: reject
+        label: Send back
+        from: [review, reserved]
+        to: draft
+        roles: [reviewer]
+      - id: reserve
+        label: Reserve capacity
+        from: [review]
+        to: reserved
+        roles: [reviewer]
+        requires: {evaluation: orderable, approvals: resolved}
+        recheck: true
+      - id: order
+        label: Place binding order
+        from: [reserved]
+        to: ordered
+        roles: [order-desk]
+        requires:
+          evaluation: orderable
+          approvals: resolved
+          evidence: [budget-release]
+        recheck: true
+        record_events: [order_confirmed]
+        confirm: "This places a binding order."
+        actions:
+          - {type: emit_event, name: order_placed}
+          - {type: export, export: order-sheet}
+      - id: go-live
+        label: Confirm provisioning
+        from: [ordered]
+        to: active
+        roles: [order-desk]
+        record_events: [provisioning_completed]
+        actions:
+          - {type: notify, message: "The server is in operation."}
+      - id: cancel
+        label: Cancel
+        from: [draft, review, reserved]
+        to: cancelled
+        roles: [requester, order-desk]
+    deadlines:
+      # The delivery period starts with the confirmed order — never with the
+      # saved draft — and only counts while the budget release is on file.
+      - id: delivery
+        label: Delivery period
+        starts_on: order_confirmed
+        duration: {amount: 10, unit: business_days, calendar: business}

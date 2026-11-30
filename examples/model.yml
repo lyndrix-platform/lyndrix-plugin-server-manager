@@ -1,0 +1,135 @@
+dimensions:
+  - id: os-family
+    label: Operating system
+    values:
+      - {id: tux, label: Tux Linux, icon: terminal, attrs: {kernel: linux}}
+      - {id: pane, label: Pane Server, icon: desktop_windows, attrs: {kernel: pane}}
+      - {id: reef, label: Reef Container OS, icon: view_in_ar, attrs: {kernel: linux}}
+  - id: service-class
+    label: Service class
+    values:
+      - {id: bronze, label: Bronze, description: "Best effort, business hours"}
+      - {id: silver, label: Silver, description: "Monitored, extended hours"}
+      - {id: gold, label: Gold, description: "Monitored, around the clock"}
+
+types:
+  - id: disk
+    label: Virtual disk
+    fields:
+      - {id: id, type: identifier, label: Name, required: true}
+      - id: tier
+        type: ref
+        label: Storage tier
+        required: true
+        source: {section: objects, type: storage-tier}
+      - id: size
+        type: quantity
+        unit: GiB
+        label: Size
+        required: true
+        domain: {intervals: [{min: 10, max: 4096, step: 10}]}
+      - {id: role, type: enum, label: Role, values: [system, data], default: data}
+  - id: storage-tier
+    label: Storage tier
+    fields:
+      - {id: replication, type: enum, values: [none, mirrored, triple], required: true}
+      - {id: encryption_at_rest, type: boolean, required: true}
+      - {id: immutable, type: boolean}
+      - {id: protocols, type: set, items: {type: enum, values: [block, file, object]}}
+      # Performance figures are kept apart: a technical limit is not a commitment.
+      - {id: iops_limit, type: integer, label: Technical limit (IOPS)}
+      - {id: iops_committed, type: integer, label: Committed minimum (IOPS)}
+      - {id: iops_per_gib, type: decimal, label: Capacity dependent limit (IOPS per GiB)}
+  - id: service-level
+    label: Service level
+    fields:
+      # Six independent facts — none of them implies another.
+      - {id: monitored, type: boolean, required: true}
+      - {id: in_service_metric, type: boolean, required: true}
+      - {id: commitment, type: boolean, required: true}
+      - {id: measurement, type: enum, values: [none, probe, platform-metric]}
+      - {id: compensation, type: boolean, required: true}
+      - {id: responsibility, type: enum, values: [platform, tenant, shared], required: true}
+      - {id: availability_target, type: decimal}
+      - {id: metric_reference, type: enum, values: [per-event, per-resource, per-service, per-period]}
+      - {id: support_hours, type: string}
+  - id: backup-policy
+    label: Backup policy
+    fields:
+      - {id: scope, type: enum, values: [system, system-and-data], required: true}
+      - {id: method, type: enum, values: [snapshot, agent], required: true}
+      - {id: retention_days, type: integer, required: true}
+      - {id: restore, type: enum, values: [self-service, ticket]}
+      - {id: setup_steps, type: list, items: {type: string}}
+      - {id: responsibility, type: enum, values: [platform, tenant], required: true}
+
+objects:
+  - {id: standard, type: storage-tier, label: Standard, data: {replication: mirrored, encryption_at_rest: true, protocols: [block, file], iops_limit: 5000, iops_committed: 500}}
+  - {id: fast, type: storage-tier, label: Fast, data: {replication: mirrored, encryption_at_rest: true, protocols: [block], iops_limit: 50000, iops_committed: 5000, iops_per_gib: 30}}
+  - {id: archive, type: storage-tier, label: Archive, data: {replication: triple, encryption_at_rest: true, immutable: true, protocols: [object], iops_limit: 500}}
+  - id: sl-bronze
+    type: service-level
+    label: Bronze service level
+    data: {monitored: false, in_service_metric: false, commitment: false, measurement: none, compensation: false, responsibility: tenant, support_hours: "Mon–Fri 08–17"}
+  - id: sl-gold
+    type: service-level
+    label: Gold service level
+    data: {monitored: true, in_service_metric: true, commitment: true, measurement: probe, compensation: true, responsibility: platform, availability_target: 99.9, metric_reference: per-period, support_hours: "24x7"}
+  - id: backup-basic-policy
+    type: backup-policy
+    label: Basic backup
+    data: {scope: system, method: snapshot, retention_days: 7, restore: ticket, responsibility: platform}
+  - id: backup-extended-policy
+    type: backup-policy
+    label: Extended backup
+    data: {scope: system-and-data, method: agent, retention_days: 35, restore: self-service, setup_steps: ["Install the agent", "Register the node"], responsibility: platform}
+
+tables:
+  # Size matrix: vCPU range × OS family → allowed memory (GiB). Rows are
+  # disjoint; overlapping rows would be rejected when the catalog is loaded.
+  - id: vm-sizing
+    label: Memory range per vCPU count and OS
+    keys:
+      - {id: vcpu, match: range}
+      - {id: os, match: set}
+    rows:
+      - {vcpu: {min: 1, max: 2}, os: [tux, reef], ram_min: 2, ram_max: 16}
+      - {vcpu: {min: 1, max: 2}, os: [pane], ram_min: 4, ram_max: 16}
+      - {vcpu: {min: 3, max: 8}, os: [tux, reef, pane], ram_min: 8, ram_max: 64}
+      - {vcpu: {min: 9, max: 32}, os: [tux, pane], ram_min: 32, ram_max: 256}
+  # Memory population of the physical platforms.
+  - id: dimm-population
+    keys:
+      - {id: platform, match: exact}
+      - {id: dimm, match: exact}
+    rows:
+      - {platform: atlas-1, dimm: 32, slots_per_socket: 8, allowed_per_socket: [2, 4, 8]}
+      - {platform: atlas-1, dimm: 64, slots_per_socket: 8, allowed_per_socket: [4, 8]}
+      - {platform: atlas-2, dimm: 64, slots_per_socket: 12, allowed_per_socket: [6, 12]}
+
+definitions:
+  - id: total_disk_capacity
+    label: Sum of all disk sizes
+    expr: {sum: {over: $input.disks, as: d, value: $d.size}}
+  - id: disk_tiers
+    expr: {distinct: {map: {over: $input.disks, as: d, value: $d.tier}}}
+
+options:
+  - {id: monitoring, label: Monitoring, description: Platform monitoring of the instance}
+  - {id: backup-basic, label: Basic backup, excludes: [backup-extended], attrs: {policy: backup-basic-policy}}
+  - id: backup-extended
+    label: Extended backup
+    excludes: [backup-basic]
+    replaces: [backup-basic]
+    requires: [monitoring]
+    attrs: {policy: backup-extended-policy}
+  - {id: patch-service, label: Managed patching, requires: [monitoring]}
+  - id: ha-pair
+    label: High-availability pair
+    description: Second instance in another failure domain
+    coupled_with: [monitoring]
+    available: {ne: [$input.service_class, bronze]}
+  - {id: hardening, label: Security hardening}
+
+option_groups:
+  - {id: backup, label: Backup, options: [backup-basic, backup-extended], select: at_most_one}

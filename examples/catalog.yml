@@ -1,0 +1,37 @@
+# Manifest of the synthetic demo catalog "Nimbus".
+#
+# Every product, name, number and price in this directory is invented. Copy the
+# directory, adapt it and point the plugin at your copy — the plugin never needs
+# a code change for new content.
+schema_version: 3
+
+catalog:
+  id: nimbus-demo
+  version: "2031.1"
+  label: Nimbus demo catalog
+  mode: demo
+
+# Engine capabilities this catalog relies on. An engine that lacks one refuses
+# the catalog instead of ignoring parts of it.
+requires: [core/1, expressions/1, units/1, time/1, tables/1, types/1, products/1, options/1,
+           rules/1, templates/1, derivations/1, operations/1, pricing/1, objects/1, forms/1,
+           workflows/1, approvals/1, exports/1, tests/1, provenance/1]
+
+# File names carry no meaning: each file lists the sections it may contain, and
+# a section may be spread over several files.
+files:
+  - {path: base.yml, sections: [units, formats, calendars, events, windows, sources, parameters, roles, environments, statuses]}
+  - {path: model.yml, sections: [dimensions, types, objects, tables, definitions, options, option_groups]}
+  - {path: products/virtual-server.yml, sections: [products, rules]}
+  - {path: products/physical-server.yml, sections: [products, rules]}
+  - {path: rules.yml, sections: [templates, rules, derivations]}
+  - {path: prices.yml, sections: [price_lists]}
+  - {path: process.yml, sections: [operations, approval_types, workflows]}
+  - {path: ui.yml, sections: [forms, views]}
+  - {path: exports.yml, sections: [exports]}
+  - {path: tests/evaluation.yml, sections: [tests]}
+  - {path: tests/process.yml, sections: [tests]}
+  - {path: tests/catalog.yml, sections: [tests]}
+
+limits:
+  max_choices: 100

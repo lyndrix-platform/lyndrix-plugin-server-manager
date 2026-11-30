@@ -1,0 +1,135 @@
+# Tests of the catalog itself: a patch is applied to a copy and the result must
+# be accepted or rejected. They document what the checks catch.
+tests:
+  - id: catalog-is-valid
+    kind: catalog
+    expect: {valid: true}
+
+  - id: duplicate-product-id
+    kind: catalog
+    patch:
+      - {op: add, section: products, value: {id: virtual-server, label: Copy}}
+    expect: {valid: false, diagnostics: [DUPLICATE_ID]}
+
+  - id: unknown-operator
+    kind: catalog
+    patch:
+      - op: add
+        section: rules
+        value: {id: broken, assert: {roughly_equal: [$input.vcpu, 4]}}
+    expect: {valid: false, diagnostics: [UNKNOWN_OPERATOR]}
+
+  - id: unknown-template
+    kind: catalog
+    patch:
+      - {op: add, section: rules, value: {id: broken, use: no-such-template}}
+    expect: {valid: false, diagnostics: [UNKNOWN_REFERENCE]}
+
+  - id: rule-without-id
+    kind: catalog
+    patch:
+      - {op: add, section: rules, value: {assert: true}}
+    expect: {valid: false, diagnostics: [MISSING_KEY]}
+
+  - id: unknown-key-is-a-typo
+    kind: catalog
+    patch:
+      - {op: add, section: rules, value: {id: typo, asert: true}}
+    expect: {valid: false, diagnostics: [UNKNOWN_KEY]}
+
+  - id: missing-reference
+    kind: catalog
+    patch:
+      - {op: add, section: rules, value: {id: ref, assert: {le: [$input.vcpu, {param: no_such_parameter}]}}}
+    expect: {valid: false, diagnostics: [UNKNOWN_REFERENCE]}
+
+  - id: overlapping-table-rows
+    kind: catalog
+    patch:
+      - op: add
+        section: tables
+        value:
+          id: overlap
+          keys: [{id: vcpu, match: range}]
+          rows: [{vcpu: {min: 1, max: 8}, ram_max: 32}, {vcpu: {min: 8, max: 16}, ram_max: 64}]
+    expect: {valid: false, diagnostics: [AMBIGUOUS_TABLE]}
+
+  - id: overlapping-rows-with-priority-are-fine
+    kind: catalog
+    patch:
+      - op: add
+        section: tables
+        value:
+          id: overlap
+          on_overlap: priority
+          keys: [{id: vcpu, match: range}]
+          rows: [{vcpu: {min: 1, max: 8}, ram_max: 32, priority: 1}, {vcpu: {min: 8, max: 16}, ram_max: 64, priority: 2}]
+    expect: {valid: true}
+
+  - id: huge-range-is-one-row
+    description: A range of a billion values is a single interval, never an expanded list.
+    kind: catalog
+    patch:
+      - op: add
+        section: tables
+        value: {id: huge, keys: [{id: n, match: range}], rows: [{n: {min: 1, max: 1000000000}, ok: true}]}
+    expect: {valid: true}
+
+  - id: ambiguous-variants
+    kind: catalog
+    patch:
+      - op: add
+        section: products
+        value:
+          id: twins
+          fields: [{id: size, type: enum, values: [s, m]}, {id: tier, type: enum, values: [a, b]}]
+          variants: [{id: one, match: {size: s}}, {id: two, match: {tier: a}}]
+    expect: {valid: false, diagnostics: [AMBIGUOUS_VARIANTS]}
+
+  - id: derivation-cycle
+    kind: catalog
+    patch:
+      - {op: add, section: derivations, value: {id: cyc-a, set: {alpha: {add: [$derived.beta, 1]}}}}
+      - {op: add, section: derivations, value: {id: cyc-b, set: {beta: {add: [$derived.alpha, 1]}}}}
+    expect: {valid: false, diagnostics: [DERIVATION_CYCLE]}
+
+  - id: contradicting-options
+    kind: catalog
+    patch:
+      - {op: add, section: options, value: {id: odd, requires: [monitoring], excludes: [monitoring]}}
+    expect: {valid: false, diagnostics: [CONTRADICTION]}
+
+  - id: unsafe-pattern
+    kind: catalog
+    patch:
+      - {op: add, section: formats, value: {id: slow, pattern: "(a+)+$"}}
+    expect: {valid: false, diagnostics: [INVALID_PATTERN]}
+
+  - id: ambiguous-adjustment-order
+    kind: catalog
+    patch:
+      - op: add
+        section: price_lists
+        value:
+          id: odd-list
+          currency: NBC
+          rounding: {mode: half_up, digits: 2, level: line}
+          items: [{id: a, charge: one_time, model: flat, amount: 1}]
+          adjustments:
+            - {id: x, kind: discount, percent: 5, base: running, order: 1}
+            - {id: y, kind: surcharge, percent: 5, base: running, order: 1}
+    expect: {valid: false, diagnostics: [AMBIGUOUS_ORDER]}
+
+  - id: workflow-with-unknown-state
+    kind: catalog
+    patch:
+      - op: add
+        section: workflows
+        value: {id: odd-flow, initial: start, states: [{id: start}], transitions: [{id: go, from: [start], to: nowhere}]}
+    expect: {valid: false, diagnostics: [UNKNOWN_REFERENCE]}
+
+  - id: reserved-prefix
+    kind: catalog
+    patch:
+      - {op: add, section: templates, value: {id: std.mine, rule: {assert: true}}}
+    expect: {valid: false, diagnostics: [RESERVED_ID]}

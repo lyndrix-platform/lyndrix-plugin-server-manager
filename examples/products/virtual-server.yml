@@ -1,0 +1,237 @@
+products:
+  # An abstract base: common fields every server product inherits. Inheritance
+  # merges `fields`, `variants` and `rules` by id; a child entry replaces the
+  # parent entry with the same id as a whole.
+  - id: server-base
+    abstract: true
+    fields:
+      - {id: name, type: string, label: Server name, required: true, format: host-label, bind: name,
+         help: "Lower case letters, digits and hyphens.", placeholder: app-web-01}
+      - {id: hostname, type: string, label: Host name (FQDN), bind: hostname, max_length: 200}
+      - id: environment
+        type: ref
+        label: Environment
+        required: true
+        bind: environment_id
+        widget: cards
+        source: {section: environments}
+      - {id: notes, type: string, label: Notes, bind: notes, widget: textarea, max_length: 2000, classification: internal}
+      - {id: cost_center, type: string, label: Cost centre, format: cost-center, classification: confidential,
+         help: "Format CC-0000."}
+
+  - id: virtual-server
+    extends: server-base
+    label: Virtual server
+    description: Freely sized virtual machine with an OS dependent memory range.
+    tags: [virtual]
+    ui: {icon: cloud, color: cyan, order: 10}
+    external_refs: {article: "NB-VS-100"}
+    operations: [create, change, decommission]
+    workflow: order-flow
+    form: virtual-server-form
+    objects:
+      service_level: [sl-bronze, sl-gold]
+    availability:
+      - {purpose: new_order, window: sales-gen2}
+      - {purpose: change, window: change-gen2}
+      - {purpose: support, window: support-gen2}
+    fields:
+      - id: os_family
+        type: enum
+        dimension: os-family
+        label: Operating system
+        required: true
+        widget: cards
+        bind: os_family_id
+      - id: service_class
+        type: enum
+        dimension: service-class
+        label: Service class
+        required: true
+        default: silver
+        widget: tiles
+        bind: service_class_id
+      - id: vcpu
+        type: integer
+        label: vCPU
+        required: true
+        widget: tiles
+        presets: [1, 2, 4, 8, 16, 32]
+        # Discrete values only — the list is not read as the range 1…32.
+        domain: {values: [1, 2, 4, 8, 16, 32]}
+      - id: ram
+        type: quantity
+        unit: GiB
+        label: Memory
+        required: true
+        widget: tiles
+        presets: [2, 4, 8, 16, 32, 64, 128, 256]
+        domain:
+          intervals: [{min: 2, max: 256, step: 2}]
+          exceptions:
+            # A targeted exception: only for Gold on Tux with at least 16 vCPU.
+            - id: large-memory
+              when: {all: [{eq: [$input.service_class, gold]}, {eq: [$input.os_family, tux]}, {ge: [$input.vcpu, 16]}]}
+              intervals: [{min: 258, max: 512, step: 2}]
+              approval: oversize-approval
+              message: "{input.ram} is above the standard range and needs a capacity approval."
+      - id: disks
+        type: list
+        label: Disks
+        required: true
+        min_items: 1
+        unique_by: id
+        widget: repeater
+        items: {type: object, object: disk}
+      - id: boot_disk
+        type: ref
+        label: Boot disk
+        source: {path: disks, key: id}
+        help: Must name one of the disks above.
+      - {id: encrypted, type: boolean, label: Encrypt data disks, default: false}
+      - id: key_reference
+        type: string
+        label: Key reference
+        visible: {eq: [$input.encrypted, true]}
+        required: {eq: [$input.encrypted, true]}
+        when_hidden: clear
+        classification: confidential
+      - {id: cluster, type: identifier, label: Cluster group, help: "Members of one group are checked together."}
+      - {id: forecast_egress, type: quantity, unit: GB, label: Expected monthly data transfer}
+      - {id: go_live, type: date, label: Planned go-live}
+      - id: total_storage
+        type: computed
+        label: Total storage
+        expr: {def: total_disk_capacity}
+    options:
+      included: [monitoring]
+      optional: [patch-service, ha-pair, hardening]
+      groups: [backup]
+    compatibility:
+      - {id: reef-needs-gold-or-silver, deny: {os_family: [reef], service_class: [bronze]},
+         message: "Reef Container OS is not offered in the Bronze class."}
+    variant_selection: unique
+    variants:
+      - {id: vs-standard, label: Standard, match: {service_class: [bronze, silver]}, external_refs: {article: "NB-VS-100-S"}}
+      - {id: vs-premium, label: Premium, match: {service_class: gold}, external_refs: {article: "NB-VS-100-P"}}
+    rules:
+      - id: vs-memory-matrix
+        title: Memory range for vCPU and OS
+        use: std.matrix
+        with:
+          table: vm-sizing
+          keys: {vcpu: $input.vcpu, os: $input.os_family}
+          value: {magnitude: {value: $input.ram, unit: GiB}}
+          min_field: ram_min
+          max_field: ram_max
+        # A value above the standard range is judged by the field domain
+        # (exception with approval), so this rule only covers the standard range.
+        when: {le: [$input.ram, {qty: [256, GiB]}]}
+        paths: [input.ram, input.vcpu, input.os_family]
+      - id: vs-disk-count
+        title: Number of disks
+        use: std.count
+        with: {over: $input.disks, min: 1, max: {param: max_disks_per_server}}
+        paths: [input.disks]
+      - id: vs-one-system-disk
+        title: Exactly one system disk
+        scope: selection
+        counts: disks with role system
+        assert: {exactly: {over: $input.disks, as: d, satisfy: {eq: [$d.role, system]}, count: 1}}
+        code: SYSTEM_DISK_COUNT
+        message: "Exactly one disk must have the role 'system'."
+        paths: [input.disks]
+        suggest:
+          - {set: "disks[0].role", value: system, message: "Mark the first disk as system disk."}
+
+rules:
+  - id: vs-system-disk-size
+    title: Minimum size of the system disk
+    scope: resource
+    applies_to: {products: [virtual-server]}
+    for_each: {over: $input.disks, as: disk}
+    when: {eq: [$disk.role, system]}
+    assert: {ge: [$disk.size, {param: min_system_disk}]}
+    code: SYSTEM_DISK_TOO_SMALL
+    message: "The system disk '{disk.id}' has {disk.size}; at least {min} is required."
+    let: {min: {param: min_system_disk}}
+  - id: vs-pane-single-tier
+    title: Pane Server supports one storage tier
+    scope: selection
+    counts: distinct storage tiers
+    applies_to: {products: [virtual-server], when: {eq: [$input.os_family, pane]}}
+    use: std.count_distinct
+    with: {over: $input.disks, field: tier, max: 1}
+    paths: [input.disks, input.os_family]
+  - id: vs-archive-not-bootable
+    title: Archive storage cannot hold the system disk
+    scope: resource
+    applies_to: {products: [virtual-server]}
+    for_each: {over: $input.disks, as: disk}
+    let: {tier: {lookup: {section: objects, id: $disk.tier}}}
+    assert: {not: {all: [{eq: [$disk.role, system]}, {not: {in: [block, $tier.protocols]}}]}}
+    code: TIER_NOT_BOOTABLE
+    message: "The tier '{disk.tier}' offers no block access and cannot hold the system disk."
+  - id: vs-memory-recommendation
+    title: Recommended memory per vCPU
+    kind: recommendation
+    applies_to: {products: [virtual-server]}
+    assert: {ge: [{magnitude: {value: $input.ram, unit: GiB}}, {mul: [$input.vcpu, 2]}]}
+    code: LOW_MEMORY_PER_VCPU
+    message: "Less than 2 GiB per vCPU is possible but not recommended."
+    paths: [input.ram]
+  - id: vs-memory-per-vcpu
+    title: Maximum memory per vCPU
+    applies_to: {products: [virtual-server]}
+    use: std.ratio
+    with: {numerator: $input.ram, denominator: $input.vcpu, max: {param: max_ram_per_vcpu}}
+    when: {le: [$input.ram, {qty: [256, GiB]}]}
+    paths: [input.ram, input.vcpu]
+  - id: vs-gold-needs-backup
+    title: Gold requires a backup option
+    applies_to: {products: [virtual-server], when: {eq: [$input.service_class, gold]}}
+    assert: {intersects: [$input.options, [backup-basic, backup-extended]]}
+    code: BACKUP_REQUIRED
+    message: "The Gold class requires a backup option."
+    paths: [input.options, input.service_class]
+  - id: vs-no-downsize-disks
+    title: Disks cannot shrink
+    applies_to: {products: [virtual-server], operations: [change]}
+    assert: {ge: [{def: total_disk_capacity}, {sum: {over: $existing.disks, as: d, value: $d.size}}]}
+    code: DECREASE_NOT_ALLOWED
+    message: "The total disk capacity cannot be reduced by a change."
+    paths: [input.disks]
+  - id: vs-os-unchanged
+    title: The operating system cannot be changed
+    applies_to: {products: [virtual-server], operations: [change]}
+    use: std.unchanged
+    with: {field: os_family}
+    paths: [input.os_family]
+  - id: vs-cluster-same-os
+    title: Cluster members share the operating system
+    scope: group
+    applies_to: {products: [virtual-server], when: {is_set: $input.cluster}}
+    assert:
+      every:
+        over: {members: {group: $input.cluster}}
+        as: member
+        satisfy: {eq: [$member.values.os_family, $input.os_family]}
+    code: CLUSTER_OS_MISMATCH
+    message: "All members of the cluster '{input.cluster}' must use the same operating system."
+    paths: [input.cluster, input.os_family]
+  - id: vs-cluster-size
+    title: A cluster has at most four members
+    scope: group
+    counts: group members including this one
+    applies_to: {products: [virtual-server], when: {is_set: $input.cluster}}
+    assert: {le: [{add: [{len: {members: {group: $input.cluster}}}, 1]}, 4]}
+    code: CLUSTER_TOO_LARGE
+    message: "The cluster '{input.cluster}' would have more than four members."
+    paths: [input.cluster]
+  - id: burst-credit-limit
+    title: Burst credit limit
+    applies_to: {products: [virtual-server], when: {is_set: $input.forecast_egress}}
+    assert: {le: [{magnitude: {value: $input.forecast_egress, unit: GB}}, {param: burst_credit_limit}]}
+    code: BURST_LIMIT
+    message: "The expected data transfer exceeds the burst credit limit."
+    paths: [input.forecast_egress]

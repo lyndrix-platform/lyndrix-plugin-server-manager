@@ -1,0 +1,69 @@
+products:
+  - id: atlas-server
+    extends: server-base
+    label: Atlas rack server
+    description: Physical server sold as fixed bundles; memory is populated per socket.
+    tags: [physical]
+    ui: {icon: storage, color: amber, order: 20}
+    composition: bundle
+    operations: [create, decommission]
+    workflow: order-flow
+    form: atlas-server-form
+    availability:
+      - {purpose: new_order, window: sales-atlas}
+    fields:
+      - id: platform
+        type: enum
+        label: Platform
+        required: true
+        widget: cards
+        values:
+          - {id: atlas-1, label: Atlas 1, description: "Two sockets, 8 slots each"}
+          - {id: atlas-2, label: Atlas 2, description: "Two sockets, 12 slots each"}
+      - {id: sockets, type: integer, label: Sockets, required: true, widget: tiles, presets: [1, 2], domain: {values: [1, 2]}}
+      - {id: cores_per_socket, type: integer, label: Cores per socket, required: true, domain: {values: [16, 24, 32]}}
+      - {id: dimm_size, type: integer, label: Module size (GiB), required: true, widget: tiles, presets: [32, 64], domain: {values: [32, 64]}}
+      - {id: dimm_count, type: integer, label: Number of modules, required: true, domain: {intervals: [{min: 2, max: 24, step: 2}]}}
+      - id: total_cores
+        type: computed
+        label: Total cores
+        expr: {mul: [$input.sockets, $input.cores_per_socket]}
+      - id: total_memory
+        type: computed
+        label: Total memory (GiB)
+        expr: {mul: [$input.dimm_size, $input.dimm_count]}
+    # Fixed bundles: a variant prescribes values; anything else is rejected.
+    variant_selection: priority
+    variants:
+      - id: atlas-1-compute
+        label: Atlas 1 Compute
+        match: {platform: atlas-1}
+        priority: 1
+        fixed: {sockets: 2, cores_per_socket: 24}
+        defaults: {dimm_size: 32, dimm_count: 8}
+      - id: atlas-2-memory
+        label: Atlas 2 Memory
+        match: {platform: atlas-2}
+        priority: 1
+        fixed: {sockets: 2, cores_per_socket: 32, dimm_size: 64}
+        defaults: {dimm_count: 12}
+    rules:
+      - id: atlas-population
+        title: Memory population per socket
+        scope: socket
+        counts: memory modules per socket
+        let:
+          row: {table_lookup: {table: dimm-population, keys: {platform: $input.platform, dimm: $input.dimm_size}}}
+          per_socket: {div: [$input.dimm_count, $input.sockets]}
+        expose: [per_socket]
+        steps:
+          - assert: {is_set: $row}
+            code: POPULATION_NOT_DEFINED
+            message: "{input.dimm_size} GiB modules are not offered for {input.platform}."
+          - assert: {eq: [{mod: [$input.dimm_count, $input.sockets]}, 0]}
+            code: ASYMMETRIC_POPULATION
+            message: "{input.dimm_count} modules cannot be spread evenly over {input.sockets} sockets."
+          - assert: {in: [$per_socket, $row.allowed_per_socket]}
+            code: POPULATION_NOT_ALLOWED
+            message: "{per_socket} modules per socket is not an allowed population ({row.allowed_per_socket})."
+        paths: [input.dimm_count, input.dimm_size, input.platform]
