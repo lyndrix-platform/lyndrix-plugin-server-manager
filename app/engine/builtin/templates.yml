@@ -1,0 +1,274 @@
+# Standard rule templates shipped with the engine.
+#
+# Every template is written in the public expression language — a template is
+# a parameterised rule, never a second implementation. Operators use them with
+#
+#   - id: my-rule
+#     use: std.range
+#     with: {value: $input.ram, min: 4, max: 64}
+#
+# and may define their own templates the same way. Inside a template `{arg: name}`
+# stands for the argument (an expression or plain data); messages can show
+# constant arguments as `{args.name}`. Keys written on the using rule replace
+# the template's keys.
+
+templates:
+  - id: std.minimum
+    description: A value must not be below a minimum.
+    params:
+      value: {required: true, description: "Expression of the checked value."}
+      min: {required: true}
+    rule:
+      scope: server
+      let: {value: {arg: value}, min: {arg: min}}
+      assert: {ge: [$value, $min]}
+      code: BELOW_MINIMUM
+      message: "{value} is below the minimum of {min}."
+
+  - id: std.maximum
+    description: A value must not exceed a maximum.
+    params:
+      value: {required: true}
+      max: {required: true}
+    rule:
+      scope: server
+      let: {value: {arg: value}, max: {arg: max}}
+      assert: {le: [$value, $max]}
+      code: ABOVE_MAXIMUM
+      message: "{value} exceeds the maximum of {max}."
+
+  - id: std.range
+    description: A value must lie inside an inclusive range.
+    params:
+      value: {required: true}
+      min: {required: true}
+      max: {required: true}
+    rule:
+      scope: server
+      let: {value: {arg: value}, min: {arg: min}, max: {arg: max}}
+      steps:
+        - assert: {ge: [$value, $min]}
+          code: BELOW_MINIMUM
+          message: "{value} is below the minimum of {min}."
+        - assert: {le: [$value, $max]}
+          code: ABOVE_MAXIMUM
+          message: "{value} exceeds the maximum of {max}."
+
+  - id: std.one_of
+    description: A value must be one of a discrete set (the set is never widened to a range).
+    params:
+      value: {required: true}
+      values: {required: true, description: "List of allowed values."}
+    rule:
+      scope: server
+      let: {value: {arg: value}}
+      assert: {in: [$value, {arg: values}]}
+      code: NOT_IN_SET
+      message: "{value} is not one of the allowed values ({args.values})."
+
+  - id: std.multiple_of
+    description: A value must be a multiple of a step.
+    params:
+      value: {required: true}
+      step: {required: true}
+    rule:
+      scope: server
+      let: {value: {arg: value}, step: {arg: step}}
+      assert: {eq: [{mod: [$value, $step]}, {sub: [$step, $step]}]}
+      code: NOT_A_MULTIPLE
+      message: "{value} is not a multiple of {step}."
+
+  - id: std.matrix
+    description: >-
+      A value must lie inside the range a table assigns to a key combination.
+      A combination without a row is a failure of its own, never a pass.
+    params:
+      table: {required: true}
+      keys: {required: true, description: "Mapping key → expression."}
+      value: {required: true}
+      min_field: {default: min}
+      max_field: {default: max}
+    rule:
+      scope: server
+      let:
+        value: {arg: value}
+        row: {table_lookup: {table: {arg: table}, keys: {arg: keys}}}
+      steps:
+        - assert: {ne: [$row, null]}
+          code: NO_MATCHING_ROW
+          message: "No size range is defined for this combination."
+        - assert: {ge: [$value, {get: [$row, {arg: min_field}]}]}
+          code: BELOW_MINIMUM
+          message: "{value} is below the minimum for this combination."
+        - assert: {le: [$value, {get: [$row, {arg: max_field}]}]}
+          code: ABOVE_MAXIMUM
+          message: "{value} exceeds the maximum for this combination."
+
+  - id: std.ratio
+    description: The ratio of two values must lie inside a range.
+    params:
+      numerator: {required: true}
+      denominator: {required: true}
+      min: {default: null}
+      max: {default: null}
+    rule:
+      scope: server
+      let:
+        numerator: {arg: numerator}
+        denominator: {arg: denominator}
+        ratio: {div: [$numerator, $denominator]}
+      assert: {between: {value: $ratio, min: {arg: min}, max: {arg: max}}}
+      code: RATIO_OUT_OF_RANGE
+      message: "The ratio {ratio:.2f} is outside the allowed range ({args.min}–{args.max})."
+
+  - id: std.count
+    description: >-
+      The number of entries of a list must lie inside a range. What is counted
+      is the list given as `over` — nothing is implied by a product type.
+    params:
+      over: {required: true}
+      min: {default: null}
+      max: {default: null}
+    rule:
+      scope: selection
+      counts: entries
+      let: {count: {len: {arg: over}}}
+      assert: {between: {value: $count, min: {arg: min}, max: {arg: max}}}
+      code: COUNT_OUT_OF_RANGE
+      message: "{count} entries; allowed are {args.min}–{args.max}."
+
+  - id: std.count_distinct
+    description: The number of different values of a field across a list must lie inside a range.
+    params:
+      over: {required: true}
+      field: {required: true, description: "Field of each entry whose distinct values are counted."}
+      min: {default: null}
+      max: {default: null}
+    rule:
+      scope: selection
+      counts: distinct values
+      let:
+        count: {count_distinct: {over: {arg: over}, as: entry, value: {get: [$entry, {arg: field}]}}}
+      assert: {between: {value: $count, min: {arg: min}, max: {arg: max}}}
+      code: COUNT_OUT_OF_RANGE
+      message: "{count} different {args.field} values; allowed are {args.min}–{args.max}."
+
+  - id: std.sum
+    description: The sum of a field across a list must lie inside a range.
+    params:
+      over: {required: true}
+      field: {required: true}
+      min: {default: null}
+      max: {default: null}
+    rule:
+      scope: selection
+      let:
+        total: {sum: {over: {arg: over}, as: entry, value: {get: [$entry, {arg: field}]}}}
+      assert: {between: {value: $total, min: {arg: min}, max: {arg: max}}}
+      code: SUM_OUT_OF_RANGE
+      message: "The total of {total} is outside the allowed range ({args.min}–{args.max})."
+
+  - id: std.population
+    description: >-
+      Population of slots with components: count per carrier, symmetry and the
+      resulting capacity. Checks the population itself, not only the total.
+    params:
+      count: {required: true, description: "Number of components."}
+      carriers: {required: true, description: "Number of carriers (sockets, nodes, …)."}
+      slots_per_carrier: {required: true}
+      size: {required: true, description: "Size of one component."}
+      symmetric: {default: true}
+      allowed_counts_per_carrier: {default: null}
+      max_total: {default: null}
+    rule:
+      scope: socket
+      let:
+        count: {arg: count}
+        carriers: {arg: carriers}
+        size: {arg: size}
+        per_carrier: {div: [$count, $carriers]}
+        total: {mul: [$count, $size]}
+      expose: [per_carrier, total]
+      steps:
+        - when: {eq: [{arg: symmetric}, true]}
+          assert: {eq: [{mod: [$count, $carriers]}, 0]}
+          code: ASYMMETRIC_POPULATION
+          message: "{count} components cannot be spread evenly over {carriers} carriers."
+        - assert: {le: [$per_carrier, {arg: slots_per_carrier}]}
+          code: TOO_MANY_PER_CARRIER
+          message: "{per_carrier} components per carrier exceed the {args.slots_per_carrier} available slots."
+        - when: {is_set: {arg: allowed_counts_per_carrier}}
+          assert: {in: [$per_carrier, {arg: allowed_counts_per_carrier}]}
+          code: POPULATION_NOT_ALLOWED
+          message: "{per_carrier} components per carrier is not an allowed population ({args.allowed_counts_per_carrier})."
+        - when: {is_set: {arg: max_total}}
+          assert: {le: [$total, {arg: max_total}]}
+          code: ABOVE_MAXIMUM
+          message: "The resulting capacity {total} exceeds {args.max_total}."
+
+  - id: std.compatible
+    description: Two values must be a compatible pair according to a table.
+    params:
+      table: {required: true}
+      keys: {required: true}
+    rule:
+      scope: server
+      let: {row: {table_lookup: {table: {arg: table}, keys: {arg: keys}}}}
+      assert: {ne: [$row, null]}
+      code: INCOMPATIBLE
+      message: "This combination is not supported."
+
+  - id: std.mutually_exclusive
+    description: At most one of several conditions may hold.
+    params:
+      conditions: {required: true, description: "List of boolean expressions."}
+    rule:
+      scope: server
+      let: {hits: {count: {over: {arg: conditions}, as: hit, where: $hit}}}
+      assert: {le: [$hits, 1]}
+      code: MUTUALLY_EXCLUSIVE
+      message: "{hits} of these choices are selected, but they exclude each other."
+
+  - id: std.coupled
+    description: Several conditions must be all true or all false.
+    params:
+      conditions: {required: true}
+    rule:
+      scope: server
+      let:
+        total: {len: {arg: conditions}}
+        hits: {count: {over: {arg: conditions}, as: hit, where: $hit}}
+      assert: {any: [{eq: [$hits, 0]}, {eq: [$hits, $total]}]}
+      code: COUPLED_SELECTION
+      message: "These choices belong together: select all of them or none ({hits} of {total} selected)."
+
+  - id: std.available_in_window
+    description: The evaluation date must lie inside a declared window.
+    params:
+      window: {required: true}
+    rule:
+      scope: order
+      assert: {in_window: {window: {arg: window}}}
+      code: OUTSIDE_WINDOW
+      message: "Not available on {context.evaluation_date} (window '{args.window}')."
+
+  - id: std.no_decrease
+    description: A value may not be lower than in the existing configuration.
+    params:
+      field: {required: true, description: "Field name (without namespace)."}
+    rule:
+      scope: server
+      let: {change: {delta: {arg: field}}}
+      assert: {ge: [$change, {sub: [$change, $change]}]}
+      code: DECREASE_NOT_ALLOWED
+      message: "'{args.field}' cannot be reduced (change: {change})."
+
+  - id: std.unchanged
+    description: A field may not differ from the existing configuration.
+    params:
+      field: {required: true}
+    rule:
+      scope: server
+      assert: {not: {changed: {arg: field}}}
+      code: CHANGE_NOT_ALLOWED
+      message: "'{args.field}' cannot be changed by this operation."

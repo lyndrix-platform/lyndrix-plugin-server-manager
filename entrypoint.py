@@ -2,20 +2,21 @@
 
 Architecture
 ------------
-  examples/hardware.yml     — CPU, RAM, storage, network options + combination rules
-  examples/environments.yml — Environments and IT-provider order workflows
-
-  app/model/models.py      — SQLAlchemy models (server_manager_servers,
-                             server_manager_maintenance)
-  app/model/database.py    — DB session helpers + table bootstrap
-  app/model/catalog.py     — YAML/JSON catalog loader + rule evaluator
-  app/controller/service.py — CRUD + event emission (singleton: server_manager_service)
+  app/engine/               — catalog engine (pure library: strict YAML reader,
+                              expression language, loader, evaluation, prices,
+                              workflows, exports, YAML test runner, CLI)
+  examples/                 — synthetic demo catalog (schema 3) served until the
+                              operator activates their own
+  app/model/models.py       — SQLAlchemy models (servers, maintenance, catalog
+                              releases, approvals, history)
+  app/model/database.py     — DB session helpers + idempotent table bootstrap
+  app/model/catalog.py      — active catalog snapshot (atomic activation)
+  app/controller/service.py — inventory CRUD, ingest, events
+  app/controller/configuration.py — configurator, workflow, approvals, exports
   app/controller/maintenance.py — maintenance-window read-model (core API >= 1.13)
-  app/ui/overview.py        — Server list with search / filter
-  app/controller/configurator/ — 3-step guided add/edit dialog
-  app/ui/settings.py        — Plugin settings + catalog/event-bus documentation
-  app/ui/widget.py          — Compact dashboard widget
-  app/ui/page.py            — Main /server-manager page UI
+  app/api.py                — the REST surface every client uses
+  src/ui/                   — React UI rendered entirely from catalog metadata
+  app/ui/widget.py          — compact dashboard widget
 
 Events emitted (subscribe from any other plugin)
 -------------------------------------------------
@@ -33,7 +34,11 @@ Events emitted (subscribe from any other plugin)
                                         only: in cluster mode a source plugin on
                                         another instance does not see it.
   server_manager:catalog_changed  — {catalog_dir, action}; cluster-bridged, peers
-                                    re-read the persisted catalog path and reload
+                                    re-read the persisted catalog source and reload
+  server_manager:workflow_event   — {name, transition, server_id, server_name,
+                                     state, actor}; a catalog transition action
+  server_manager:workflow_notification — {server_id, server_name, transition, message}
+  server_manager:export_created   — {export, format, filename, content, server_id}
 
 Events consumed (push servers in from any other plugin)
 -------------------------------------------------------
@@ -67,37 +72,21 @@ Maintenance windows consumed (core API >= 1.13 contract, read-model only)
 import asyncio
 import time
 
-from nicegui import ui
-
 from core.api import ModuleManifest, PluginHealthStatus, db_instance
 
-# TODO(agent): `main_layout` lives in core's internal `ui.layout`, not in the
-# stable `core.api` surface — re-export it from core.api (or drop this NiceGUI
-# page in favour of the React UI). The fallback below keeps the page working if
-# the internal import ever disappears.
-try:
-    from ui.layout import main_layout
-except ImportError:
-    def main_layout(title, **_kwargs):
-        def _d(fn):
-            return fn
-        return _d
-
-from .app.api import PERM_WRITE, ExternalServerPayload, build_plugin_router
+from .app.api import ExternalServerPayload, build_plugin_router
 from .app.controller.service import server_manager_service as svc
-from .app.ui.settings import render_settings_ui as _render_settings_ui
 from .app.ui.widget import render_dashboard_widget as _render_widget
-from .app.ui.page import render_server_manager_page
 
 # ── Manifest ──────────────────────────────────────────────────────────────────
 
 manifest = ModuleManifest(
     id="lyndrix.plugin.server_manager",
     name="Server Manager",
-    version="1.5.0",
+    version="2.0.0",
     description=(
-        "Central server inventory with configurable hardware catalogs, "
-        "combination rules, and event-bus hooks for downstream order workflows."
+        "Central server inventory with a fully catalog-driven configurator: products, "
+        "rules, forms, prices, workflows and exports are YAML, evaluated by one engine."
     ),
     author="Lyndrix",
     icon="dns",
@@ -152,6 +141,9 @@ manifest = ModuleManifest(
             "server_manager:ingest_failed",
             "server_manager:writeback_requested",
             "server_manager:catalog_changed",
+            "server_manager:workflow_event",
+            "server_manager:workflow_notification",
+            "server_manager:export_created",
         ],
     },
     # Identity & Permissions 2.0: roles use fully-qualified per-plugin
@@ -164,6 +156,17 @@ manifest = ModuleManifest(
         {"id": "server_manager:admin", "label": "Server Manager Administration",
          "description": "Re-home and reload the catalog; ingest servers on behalf of any source",
          "icon": "admin_panel_settings"},
+        # Catalog roles (reviewer, approver, order desk, …) are mapped to these
+        # permissions inside the catalog; the catalog cannot create new ones.
+        {"id": "server_manager:review", "label": "Server Manager Review",
+         "description": "Review configurations in catalog workflows",
+         "icon": "rate_review"},
+        {"id": "server_manager:approve", "label": "Server Manager Approval",
+         "description": "Record approval decisions in catalog workflows",
+         "icon": "approval"},
+        {"id": "server_manager:order", "label": "Server Manager Ordering",
+         "description": "Place binding orders in catalog workflows",
+         "icon": "shopping_cart_checkout"},
         {"id": "server_manager:ingest", "label": "Server Manager Ingest",
          "description": "Push servers in over the REST ingest routes as the source "
                         "named like the calling account",
@@ -174,7 +177,10 @@ manifest = ModuleManifest(
          "permissions": ["plugin:lyndrix.plugin.server_manager:api:read",
                           "plugin:lyndrix.plugin.server_manager:api:write",
                           "plugin:lyndrix.plugin.server_manager:server_manager:admin",
-                          "plugin:lyndrix.plugin.server_manager:server_manager:ingest"],
+                          "plugin:lyndrix.plugin.server_manager:server_manager:ingest",
+                          "plugin:lyndrix.plugin.server_manager:server_manager:review",
+                          "plugin:lyndrix.plugin.server_manager:server_manager:approve",
+                          "plugin:lyndrix.plugin.server_manager:server_manager:order"],
          "auto_map_groups": ["INT_ADMIN"],
          "description": "Full control over server inventory and catalog configuration."},
         {"id": "source", "label": "Server Manager Source System",
@@ -183,6 +189,24 @@ manifest = ModuleManifest(
          "auto_map_groups": [],
          "description": "Service account of a system that pushes its servers in "
                         "(REST ingest as the source named like the account)."},
+        {"id": "reviewer", "label": "Server Manager Reviewer",
+         "permissions": ["plugin:lyndrix.plugin.server_manager:api:read",
+                          "plugin:lyndrix.plugin.server_manager:api:write",
+                          "plugin:lyndrix.plugin.server_manager:server_manager:review"],
+         "auto_map_groups": [],
+         "description": "Technical review in catalog workflows."},
+        {"id": "approver", "label": "Server Manager Approver",
+         "permissions": ["plugin:lyndrix.plugin.server_manager:api:read",
+                          "plugin:lyndrix.plugin.server_manager:api:write",
+                          "plugin:lyndrix.plugin.server_manager:server_manager:approve"],
+         "auto_map_groups": [],
+         "description": "Approval decisions in catalog workflows."},
+        {"id": "order_desk", "label": "Server Manager Order Desk",
+         "permissions": ["plugin:lyndrix.plugin.server_manager:api:read",
+                          "plugin:lyndrix.plugin.server_manager:api:write",
+                          "plugin:lyndrix.plugin.server_manager:server_manager:order"],
+         "auto_map_groups": [],
+         "description": "Binding orders in catalog workflows."},
         {"id": "operator", "label": "Server Manager Operator",
          "permissions": ["plugin:lyndrix.plugin.server_manager:api:read",
                           "plugin:lyndrix.plugin.server_manager:api:write"],
@@ -196,10 +220,6 @@ manifest = ModuleManifest(
 )
 
 # ── Public plugin API (called by lyndrix-core) ────────────────────────────────
-
-def render_settings_ui(ctx):
-    _render_settings_ui(ctx)
-
 
 def render_dashboard_widget(ctx):
     _render_widget(ctx)
@@ -243,30 +263,34 @@ async def health(ctx) -> PluginHealthStatus:
     latency = round((time.perf_counter() - start) * 1000, 1)
     try:
         catalog = await asyncio.to_thread(svc.catalog_status)
-    except Exception as exc:  # unreadable catalog must not turn the probe into an error
-        catalog = {"loaded": False, "dir": None, "bundled_fallback": False, "error": str(exc)}
+    except Exception as exc:  # an unreadable catalog must not turn the probe into an error
+        catalog = {"loaded": False, "dir": None, "source": None, "bundled_fallback": False,
+                   "version": None, "hash": None, "rejected": True, "error": exc.__class__.__name__}
     details = {
         "db_connected": True,
         "ready": True,
         "servers": servers,
         "catalog_loaded": catalog["loaded"],
+        "catalog_source": catalog["source"],
         "catalog_dir": catalog["dir"],
+        "catalog_version": catalog["version"],
+        "catalog_hash": catalog["hash"],
         "catalog_bundled_fallback": catalog["bundled_fallback"],
     }
-    # DB works but no usable hardware catalog → CRUD reads work, but the guided
-    # add/validate workflows are broken. Usable-but-impaired = degraded.
-    if not catalog["loaded"]:
+    # DB works but no usable catalog → inventory reads work, the configurator
+    # does not. A rejected reload with an older catalog still active is also
+    # worth an operator's attention. Usable-but-impaired = degraded.
+    if not catalog["loaded"] or catalog["rejected"]:
         return PluginHealthStatus(
             status="degraded",
             details={
                 **details,
-                "reason": "catalog_not_loaded",
+                "reason": "catalog_not_loaded" if not catalog["loaded"] else "catalog_reload_rejected",
                 "message": (
-                    "No usable catalog (server types / environments) in "
-                    f"{catalog['dir'] or 'the catalog directory'} — add the catalog "
-                    "files or reset the catalog path in the plugin settings."
+                    "No valid catalog is active — check the catalog diagnostics in the plugin settings."
+                    if not catalog["loaded"] else
+                    "The last catalog activation was rejected; the previous catalog stays active."
                 ),
-                **({"error": catalog["error"]} if catalog.get("error") else {}),
             },
             latency_ms=latency,
         )
@@ -299,6 +323,7 @@ def setup(ctx):
     # bootstrap lock), then re-run on every reconnection. The persisted catalog
     # path is applied in the same background task.
     async def _initial_bootstrap():
+        # Tables first: the active catalog release lives in the shared database.
         if db_instance.is_connected and await svc.bootstrap():
             ctx.log.info("Server Manager: tables bootstrapped (DB was already connected)")
         await asyncio.to_thread(svc.load_catalog_setting)
@@ -309,6 +334,7 @@ def setup(ctx):
     async def _on_db_connected(payload):
         if await svc.bootstrap():
             ctx.log.info("Server Manager: database ready")
+            await asyncio.to_thread(svc.load_catalog_setting)
 
     # Cluster: a peer changed the catalog path or reloaded the catalog.
     @ctx.subscribe("server_manager:catalog_changed")
@@ -420,22 +446,6 @@ def setup(ctx):
         await _apply_maintenance(
             "maintenance:override_ended", payload, svc.apply_override_ended
         )
-
-    # SM-02: this page lists AND edits/deletes servers and the UI code has no
-    # permission checks of its own (core.api offers plugins no session
-    # permission helper), so the page needs api:write — the lowest permission
-    # that may use every action on it. Read-only users use the React UI.
-    # TODO(agent): gate per action and open the page read-only to viewers once
-    # core.api exposes a session permission check (CORE).
-    try:
-        page_layout = main_layout("Server Manager", permission=PERM_WRITE)
-    except TypeError:  # older core: main_layout has no ``permission`` argument
-        page_layout = main_layout("Server Manager")
-
-    @ui.page("/server-manager")
-    @page_layout
-    async def _server_manager_page():
-        render_server_manager_page(ctx)
 
     ctx.log.info("Server Manager: setup complete")
 

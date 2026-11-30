@@ -1,0 +1,148 @@
+{
+  "$id": "https://lyndrix.eu/schemas/server-manager/catalog/v3/manifest.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "activation": {
+      "additionalProperties": false,
+      "properties": {
+        "run_tests": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "catalog": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "label": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            }
+          ]
+        },
+        "mode": {
+          "enum": [
+            "demo",
+            "production"
+          ],
+          "type": "string"
+        },
+        "valid_from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "valid_until": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "number"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "classifications": {
+      "additionalProperties": {
+        "items": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "type": "array"
+      },
+      "description": "Field classification \u2192 catalog roles that may read it. Unlisted classifications are readable by everyone with read access.",
+      "type": "object"
+    },
+    "files": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "sections": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "sections"
+        ],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_choices": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_seconds": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "max_steps": {
+          "minimum": 1000,
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "requires": {
+      "description": "Engine capabilities this catalog needs, e.g. `pricing/1`.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "schema_version": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "schema_version",
+    "catalog",
+    "files"
+  ],
+  "title": "Catalog manifest (catalog.yml)",
+  "type": "object"
+}

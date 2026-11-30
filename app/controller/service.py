@@ -62,9 +62,11 @@ from sqlalchemy.exc import IntegrityError
 
 from core.api import get_logger
 
-from ..model.catalog import _DEFAULT_CATALOG_DIR, CatalogLoader, resolve_catalog_dir
+from ..engine import CatalogError
+from ..model.catalog import _DEFAULT_CATALOG_DIR, CatalogStore, resolve_catalog_dir
 from ..model.database import ensure_tables, get_session, retry_write
 from ..model.models import ServerRecord
+from .configuration import ConfigurationMixin
 from .maintenance import MaintenanceStore
 
 log = get_logger("Plugin:ServerManager:Service")
@@ -76,6 +78,12 @@ _UPDATABLE_FIELDS = (
     "status", "hardware_profile", "tags", "notes",
     "ordered_by", "ordered_at", "ci_id",
 )
+# Columns a configured save writes in addition (see ConfigurationMixin).
+_CONFIG_FIELDS = ("config", "workflow_state")
+_WORKFLOW_OWNED_FIELDS = frozenset({
+    "environment_id", "server_type", "product_id", "service_class_id", "os_type", "os_family_id",
+    "os_version_id", "status", "hardware_profile",
+})
 
 
 _REQUIRED_ON_CREATE = ("name", "environment_id", "server_type")
@@ -90,11 +98,11 @@ class ServerReadOnlyError(Exception):
     """A user tried to change a server whose source cannot persist edits."""
 
 
-class ServerManagerService:
+class ServerManagerService(ConfigurationMixin):
     def __init__(self) -> None:
         self._ctx = None
         self._loop: asyncio.AbstractEventLoop | None = None
-        self.catalog = CatalogLoader()
+        self.catalog = CatalogStore()
         self.maintenance = MaintenanceStore()
         self._ready = False
 
@@ -125,8 +133,9 @@ class ServerManagerService:
             return False
 
     def get_all_statuses(self) -> list[str]:
-        """Status IDs ordered as declared in catalog/settings.yml."""
-        return self.catalog.settings().get_status_ids()
+        """Status ids in the order the catalog declares them (``statuses`` section)."""
+        catalog = self.catalog.active
+        return [str(status_id) for status_id in catalog.section("statuses")] if catalog else []
 
     @property
     def is_ready(self) -> bool:
@@ -143,24 +152,36 @@ class ServerManagerService:
     # ── Catalog ──────────────────────────────────────────────────────────────
 
     def set_catalog_dir(self, path: str) -> None:
-        self.catalog.catalog_dir = Path(path)
+        self.catalog.set_dir(Path(path))
 
-    def reload_catalog(self, *, announce: bool = True) -> None:
-        """Re-read the catalog files; ``announce`` tells every peer to do the same."""
-        self.catalog.reload()
+    def reload_catalog(self, *, announce: bool = True) -> dict:
+        """Re-read the active catalog source as a whole.
+
+        Raises :class:`CatalogError` when the new state is invalid — the
+        previous snapshot then stays active. ``announce`` tells every peer to
+        reload as well.
+        """
+        status = self.load_active_catalog()
+        if status["last_error"]:
+            from ..engine import Diagnostic
+
+            raise CatalogError([Diagnostic(**{k: d.get(k) for k in ("code", "message", "severity", "file", "path", "line")})
+                                for d in status["last_error"]])
         if announce:
             self._emit_catalog_changed("reload")
+        return status
 
     def apply_catalog_dir(self, raw: str | None) -> Path:
         """Validate, apply, persist and announce a new catalog directory.
 
-        ``raw`` empty/None resets to the built-in catalog. Raises ValueError for
-        a path outside the plugin install root or a missing directory. The path
-        is persisted in the plugin's Vault store so restarts and peer instances
-        pick it up. Blocking (Vault) — call it via ``asyncio.to_thread``.
+        ``raw`` empty/None resets to the default directory. Raises ValueError
+        for a path outside the plugin install root or a missing directory. The
+        path is persisted in the plugin's Vault store so restarts and peer
+        instances pick it up. Blocking (Vault) — call it via ``asyncio.to_thread``.
         """
         target = resolve_catalog_dir(raw)
         self.set_catalog_dir(str(target))
+        self.load_active_catalog()
         stored = "" if target == _DEFAULT_CATALOG_DIR.resolve() else str(target)
         if self._ctx is not None and hasattr(self._ctx, "set_secret"):
             if self._ctx.set_secret(CATALOG_DIR_KEY, stored) is False:
@@ -169,10 +190,11 @@ class ServerManagerService:
         return target
 
     def load_catalog_setting(self) -> Path:
-        """Apply the persisted catalog directory (boot, peer change, settings save).
+        """Apply the persisted catalog directory and activate the catalog
+        (boot, peer change, settings save).
 
-        An invalid or vanished stored path falls back to the built-in catalog
-        instead of failing. Blocking (Vault) — call it via ``asyncio.to_thread``.
+        An invalid or vanished stored path falls back to the default directory
+        instead of failing. Blocking (Vault, files) — call it via ``asyncio.to_thread``.
         """
         stored = ""
         if self._ctx is not None and hasattr(self._ctx, "get_secret"):
@@ -185,19 +207,21 @@ class ServerManagerService:
         except ValueError as exc:
             log.warning(f"ServerManager: stored catalog path ignored — {exc}")
             target = _DEFAULT_CATALOG_DIR.resolve()
-        if target != self.catalog.catalog_dir.resolve():
-            self.set_catalog_dir(str(target))  # setter reloads
-        else:
-            self.catalog.reload()
+        self.set_catalog_dir(str(target))
+        self.load_active_catalog()
         return target
 
     def catalog_status(self) -> dict:
-        """Truthful catalog state for ``health()`` (cached parse; first call reads files)."""
-        cat = self.catalog
+        """Truthful catalog state for ``health()``."""
+        status = self.catalog.status()
         return {
-            "loaded": cat.is_loaded(),
-            "dir": str(cat.effective_dir),
-            "bundled_fallback": cat.using_bundled_fallback,
+            "loaded": status["loaded"],
+            "dir": status["source"].get("dir"),
+            "source": status["source"].get("kind"),
+            "bundled_fallback": self.catalog.using_bundled_fallback,
+            "version": (status["catalog"] or {}).get("version"),
+            "hash": (status["catalog"] or {}).get("hash"),
+            "rejected": bool(status["last_error"]),
         }
 
     def _emit_catalog_changed(self, action: str) -> None:
@@ -325,6 +349,18 @@ class ServerManagerService:
                 k: data[k] for k in _UPDATABLE_FIELDS
                 if k in data and data[k] != old.get(k)
             }
+            if not from_source and record.workflow_state is not None:
+                # A configured server is changed through the configurator and
+                # its workflow only; the plain inventory route must not become
+                # a way around evaluation, locks and approvals.
+                blocked = sorted(set(requested) & _WORKFLOW_OWNED_FIELDS)
+                if blocked:
+                    raise ServerReadOnlyError(
+                        f"'{record.name}' is managed by a workflow; change {', '.join(blocked)} "
+                        "in the configurator"
+                    )
+            if requested:
+                record.revision = int(record.revision or 1) + 1
             if from_source and not requested.get("ci_id", True):
                 # SM-04: a push without a CI id means "the registry did not
                 # answer", not "no CI". Only an explicit different id replaces
@@ -350,7 +386,7 @@ class ServerManagerService:
     def _after_update(self, old: dict, result: dict, writeback: bool) -> dict:
         changes = {
             k: {"old": old.get(k), "new": result.get(k)}
-            for k in _UPDATABLE_FIELDS
+            for k in _UPDATABLE_FIELDS + _CONFIG_FIELDS
             if old.get(k) != result.get(k)
         }
         log.info(f"ServerManager: updated '{result['name']}' changed={list(changes.keys())}")
@@ -551,40 +587,6 @@ class ServerManagerService:
         for srv in servers:
             srv["maintenance"] = states.get(srv["ci_id"]) if srv.get("ci_id") else None
         return servers
-
-    # ── Validation ───────────────────────────────────────────────────────────
-    def validate_server(  # noqa: PLR0913
-        self,
-        server_type: str,
-        profile: dict,
-        *,
-        profile_id: str | None = None,
-        product_id: str | None = None,
-        environment_id: str | None = None,
-        os_type: str | None = None,
-        os_family_id: str | None = None,
-    ) -> list[dict]:
-        """Run the full constraint engine and return [{rule_id, severity, message}]."""
-        resolved_profile_id = profile_id
-        if not resolved_profile_id and environment_id:
-            resolved_profile_id = self.catalog.environments().get_profile_id(environment_id)
-        resolved_profile_id = resolved_profile_id or "edc"
-
-        # Inject os_family_id into the profile dict so the v2 matrix rules
-        # (vcpu_ram_matrix, ram_special_max) can pick it up via _ctx.
-        eff_profile = dict(profile or {})
-        if os_family_id and not eff_profile.get("os_family_id"):
-            eff_profile["os_family_id"] = os_family_id
-
-        return self.catalog.engine().validate(
-            server_type=server_type,
-            profile_id=resolved_profile_id,
-            product_id=product_id,
-            hardware_profile=eff_profile,
-            os_type=os_type,
-            profile_catalog=self.catalog.profiles(),
-            product_catalog=self.catalog.products(),
-        )
 
     # ── Stats ────────────────────────────────────────────────────────────────
 

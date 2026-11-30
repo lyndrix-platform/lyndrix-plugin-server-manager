@@ -1,0 +1,134 @@
+# The whole configurator is described here: steps, groups, the widget of each
+# field and its place in the grid. Visibility, editability, required marks and
+# the availability of every choice are evaluated by the engine — the client
+# renders what it receives and contains no product logic.
+forms:
+  - id: virtual-server-form
+    label: Virtual server
+    applies_to: {products: [virtual-server]}
+    steps:
+      - id: basics
+        label: Basics
+        icon: tune
+        groups:
+          - id: identity
+            label: Identity
+            columns: 2
+            fields:
+              - name
+              - hostname
+              - {field: environment, span: 2}
+          - id: platform
+            label: Platform
+            columns: 2
+            fields:
+              - {field: os_family, span: 2}
+              - {field: service_class, span: 2}
+      - id: resources
+        label: Resources
+        icon: memory
+        groups:
+          - id: compute
+            label: Compute
+            columns: 2
+            fields:
+              - {field: vcpu, help: "Tiles that are greyed out are not available for the current selection."}
+              - {field: ram}
+          - id: storage
+            label: Storage
+            fields:
+              - {field: disks, widget: repeater}
+              - {field: boot_disk, widget: select}
+              - {field: total_storage, widget: readonly}
+          - id: protection
+            label: Protection
+            columns: 2
+            fields:
+              - encrypted
+              - key_reference
+      - id: services
+        label: Services
+        icon: support_agent
+        groups:
+          - id: options
+            label: Options
+            fields:
+              - {field: options, widget: checkboxes, label: Additional services}
+          - id: planning
+            label: Planning
+            columns: 2
+            fields:
+              - cluster
+              - go_live
+              - {field: forecast_egress, widget: quantity}
+              - cost_center
+              - {field: notes, span: 2}
+    confirmations:
+      - {id: data-loss, when: {eq: [$context.operation, decommission]}, message: "All data of this server will be deleted."}
+    result:
+      sections: [checks, derived, items, price, approvals, objects]
+
+  - id: atlas-server-form
+    label: Atlas rack server
+    applies_to: {products: [atlas-server]}
+    steps:
+      - id: basics
+        label: Basics
+        icon: tune
+        groups:
+          - id: identity
+            columns: 2
+            fields: [name, hostname, {field: environment, span: 2}]
+      - id: hardware
+        label: Hardware
+        icon: developer_board
+        groups:
+          - id: bundle
+            label: Bundle
+            fields: [{field: platform, widget: cards}]
+          - id: processor
+            label: Processor
+            columns: 3
+            fields: [sockets, cores_per_socket, {field: total_cores, widget: readonly}]
+          - id: memory
+            label: Memory
+            columns: 3
+            fields: [dimm_size, dimm_count, {field: total_memory, widget: readonly}]
+    result:
+      sections: [checks, items]
+
+# List and detail views of the inventory. `row` is the stored record with its
+# configuration under `row.config`.
+views:
+  - id: server-list
+    kind: list
+    label: Servers
+    columns:
+      - {id: name, label: Name, value: $row.name}
+      - {id: product, label: Product, value: $row.product_id, widget: badge}
+      - {id: environment, label: Environment, value: $row.environment_id, widget: badge}
+      - {id: size, label: Size, value: {concat: [{coalesce: [$row.config.vcpu, "–"]}, " vCPU / ", {coalesce: [$row.config.ram, "–"]}]}}
+      - {id: state, label: Workflow, value: $row.workflow_state, widget: badge}
+      - {id: status, label: Status, value: $row.status, widget: status}
+    search: [$row.name, $row.hostname, $row.product_id]
+    filters:
+      - {id: environment, label: Environment, value: $row.environment_id}
+      - {id: product, label: Product, value: $row.product_id}
+      - {id: status, label: Status, value: $row.status}
+  - id: server-detail
+    kind: detail
+    label: Server
+    sections:
+      - id: general
+        label: General
+        rows:
+          - {label: Name, value: $row.name}
+          - {label: Host name, value: $row.hostname}
+          - {label: Environment, value: $row.environment_id}
+          - {label: Product, value: $row.product_id}
+      - id: sizing
+        label: Sizing
+        rows:
+          - {label: vCPU, value: $row.config.vcpu, visible: {is_set: $row.config.vcpu}}
+          - {label: Memory, value: $row.config.ram, visible: {is_set: $row.config.ram}}
+          - {label: Operating system, value: $row.config.os_family, visible: {is_set: $row.config.os_family}}

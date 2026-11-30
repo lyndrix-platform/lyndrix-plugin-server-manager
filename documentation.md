@@ -2,7 +2,9 @@
 
 ## Overview
 
-The Server Manager is a central server inventory with configurable hardware catalogs and combination rules. It records servers together with their hardware profiles, environment assignments and status changes. Rich events are emitted on the global event bus, which can trigger downstream ordering and provisioning workflows in other plugins (e.g. the IaC Orchestrator).
+The Server Manager is a central server inventory with a fully catalog-driven configurator. Products, fields, limits, option relations, derived order items, prices, forms, workflows, approvals and exports are declared in a YAML catalog and evaluated by one engine; the plugin code contains none of them. Servers can also be pushed in by other systems (ingest). Rich events are emitted on the global event bus, which can trigger downstream ordering and provisioning workflows in other plugins (e.g. the IaC Orchestrator).
+
+The catalog itself — format, rule language, operators, tests, security, migration — is documented under [`docs/catalog/`](docs/catalog/index.md).
 
 ---
 
@@ -11,45 +13,52 @@ The Server Manager is a central server inventory with configurable hardware cata
 ```
 lyndrix-plugin-server-manager/
 ├── entrypoint.py               # Manifest + lifecycle hooks
-├── examples/
-│   ├── hardware.yml            # CPU, RAM, storage, network options + combination rules
-│   └── environments.yml        # Environments and IT provider ordering workflows
+├── examples/                   # Synthetic demo catalog (schema 3) incl. YAML tests
+├── schemas/v3/                 # Generated JSON Schema files
+├── src/ui/                     # React UI, rendered from catalog metadata
 └── app/
-    ├── api.py                  # FastAPI router (server CRUD + catalog + maintenance read model)
+    ├── api.py                  # FastAPI router: inventory, ingest, configurator, workflow, catalog
+    ├── engine/                 # Catalog engine — pure library, no platform dependency
+    │   ├── yamlio.py, spec.py, schema.py, loader.py     # read, validate, freeze
+    │   ├── expr.py, rules.py, model.py                  # expressions, rules, typed values
+    │   ├── evaluate.py, pricing.py, workflow.py, export.py
+    │   └── testing.py, __main__.py                      # YAML test runner, CLI
     ├── model/
-    │   ├── models.py           # SQLAlchemy models (server_manager_servers, server_manager_maintenance)
-    │   ├── database.py         # DB session helpers, table initialisation
-    │   └── catalog.py          # YAML/JSON catalog loader + rule evaluator
+    │   ├── models.py           # SQLAlchemy models (servers, maintenance, releases, approvals, history)
+    │   ├── database.py         # DB session helpers, idempotent table bootstrap and migration
+    │   └── catalog.py          # Active catalog snapshot (atomic activation)
     ├── controller/
-    │   ├── service.py          # CRUD + event emission (singleton: server_manager_service)
-    │   ├── maintenance.py      # Maintenance window read model (Core API ≥ 1.13, consumer)
-    │   └── configurator/       # 3-step add/edit dialog
+    │   ├── service.py          # Inventory CRUD, ingest, event emission (singleton: server_manager_service)
+    │   ├── configuration.py    # Configurator, workflow, approvals, exports, catalog releases
+    │   └── maintenance.py      # Maintenance window read model (Core API ≥ 1.13, consumer)
     └── ui/
-        ├── overview.py         # Server list with search / filter (NiceGUI)
-        ├── settings.py         # Plugin settings + catalog documentation (NiceGUI)
-        ├── widget.py           # Compact dashboard widget (NiceGUI)
-        └── page.py             # Main page /server-manager (NiceGUI)
+        └── widget.py           # Compact dashboard widget (NiceGUI)
 ```
 
-**`server_manager_service`** is a singleton that performs the CRUD operations on the database and emits matching events on the event bus for every change.
+**`server_manager_service`** is a singleton that performs every operation on the database and emits matching events on the event bus for every change.
 
-**`catalog.py`** loads the YAML catalog files and evaluates combination rules to ensure that only valid hardware combinations can be selected.
+**`app/engine`** reads a catalog strictly, validates it as a whole and evaluates configurations. The React UI, the REST API, the catalog's own YAML tests and the CLI all call the same `Engine`. User input (`product`, `operation`, `values`, `confirmations`) and the trusted context (evaluation date, lifecycle state, event dates, approvals, group members) are separate: the service builds the context from the database.
 
 ---
 
 ## API Reference
 
-All routes are reachable under `/api/plugins/lyndrix.plugin.server_manager/` and require valid authentication.
+All routes are reachable under `/api/plugins/lyndrix.plugin.server_manager/` and require valid authentication. The complete reference with payloads and status codes is [`docs/catalog/api.md`](docs/catalog/api.md).
 
 | Method | Path | Description |
 |---|---|---|
-| `GET` | `/servers` | Complete server list; every entry with `ci_id` carries the field `maintenance` (see [Maintenance windows](#maintenance-windows)). `?in_maintenance=true\|false` filters by the current maintenance state |
-| `GET` | `/servers/{id}` | One server (incl. `maintenance`) |
-| `POST` | `/servers` | Add a server (hardware profile + environment) |
-| `PATCH` | `/servers/{id}` | Update a server |
+| `GET` | `/servers` | Complete server list plus `view` (cells of the catalog's list view); every entry with `ci_id` carries the field `maintenance` (see [Maintenance windows](#maintenance-windows)). `?in_maintenance=true\|false` filters by the current maintenance state |
+| `GET` | `/servers/{id}` | One server (incl. `maintenance`, `config`, `revision`, `workflow_state`) |
+| `POST` | `/servers` | Add an inventory record by hand (no catalog evaluation, no workflow) |
+| `PATCH` | `/servers/{id}` | Update a record; for a server with a workflow the workflow-owned fields are refused (409) |
 | `DELETE` | `/servers/{id}` | Remove a server |
 | `GET` | `/maintenance/{ci_id}` | Complete maintenance read model of a Configuration Item (windows per source, active overrides, `server_ids`) |
-| `GET` | `/catalog` | Available hardware catalog + combination rules |
+| `GET` | `/catalog` | Catalog status and projection: products, environments, statuses, operations, views, exports, the caller's catalog roles |
+| `POST` | `/configurator/form` · `/evaluate` · `/choices/{field}` · `/normalize` · `/diff` | The evaluation service: resolved form, evaluation result, choices with reasons |
+| `POST` / `PUT` | `/configurations` · `/configurations/{id}` | Create / update a configured server (`expected_revision` on update) |
+| `GET` | `/configurations/{id}/evaluation` | Evaluate a stored configuration; `?against=stored` compares with the catalog state it was checked with |
+| `GET` / `POST` | `/configurations/{id}/workflow` · `/transitions/{t}` · `/approvals` · `/evidence` · `/history` · `/exports/{e}` | Workflow, approvals, evidence, audit trail, exports |
+| `POST` / `GET` | `/catalog/reload` · `/path` · `/check` · `/tests` · `/releases` · `/diagnostics` | Catalog administration (`server_manager:admin`) |
 | `PUT` | `/servers/external/{source}/{external_id}` | Create or update a server from an external system (upsert) |
 | `DELETE` | `/servers/external/{source}/{external_id}` | Remove a server delivered by an external system |
 | `POST` | `/servers/import` | Batch upsert `{servers: [...]}`, result per entry |
@@ -94,6 +103,10 @@ curl -X PUT -H "Authorization: Bearer <api-key>" -H "Content-Type: application/j
 
 | `server_manager:ingest_failed` | `{topic, source, external_id, error}` | A server fed in via the event bus was rejected |
 | `server_manager:writeback_requested` | `{action: update\|delete, source, external_id, server, changes}` | A user has changed a server with `writeback: true` — the source should persist it |
+| `server_manager:catalog_changed` | `{catalog_dir, action: path\|reload\|release}` | The active catalog changed (bridged cluster-wide; peers reload) |
+| `server_manager:workflow_event` | `{name, transition, server_id, server_name, state, actor}` | A catalog transition ran its `emit_event` action |
+| `server_manager:workflow_notification` | `{server_id, server_name, transition, message}` | A catalog transition ran its `notify` action |
+| `server_manager:export_created` | `{export, format, filename, content, server_id}` | A catalog transition rendered an export |
 
 ### Subscribed events (ingest)
 
@@ -187,18 +200,13 @@ The badge uses the shell class `lx-badge--maintenance` (token `--lx-state-mainte
 
 ## Configuration & Catalog
 
-The hardware and environment catalogs are loaded from YAML files in the catalog directory (default `catalog/` in the plugin directory, changeable in the settings). The `catalog/` directory is site-specific and not part of the repository: if it is missing or contains no catalog files, the plugin loads the bundled example catalog from `examples/` as a whole (`bundled_fallback: true` in `GET /catalog` and in the health details). If the directory contains files but no usable catalog (no server types/environments), `health()` reports `degraded` with `reason: catalog_not_loaded`. The catalogs define:
+The plugin serves exactly one catalog at a time: the active **release** stored in the platform database (cluster-wide, immutable, addressed by content hash), otherwise a catalog **directory** inside the plugin root (default `catalog/`, site-specific and not part of the repository), otherwise the bundled synthetic **demo catalog** in `examples/` (`bundled_fallback` in the health details).
 
-- **`hardware.yml`:** Available CPU, RAM, storage and network options as well as combination rules that exclude invalid configurations.
-- **`environments.yml`:** Environment definitions (e.g. `prod`, `staging`, `dev`) and the associated IT provider workflows for ordering processes.
+A catalog is validated and activated as a whole. If a new state is invalid, the previous one stays active, `health()` reports `degraded` with `reason: catalog_reload_rejected` (or `catalog_not_loaded` when none is active) and the diagnostics — file, line, field path, code — are returned to administrators by `GET /catalog`.
 
-Custom catalog files can be uploaded via the plugin settings.
+Catalogs can be validated and tested offline: `python -m app.engine check <dir> --tests`.
 
-**Rule evaluator (limited, since 1.5.0):** Expressions in profile rules are limited to 500 characters and 100 AST nodes; sequence repetition and concatenation yield at most 10,000 elements, `%` formatting on strings is not allowed, integer results are limited to 128 bits. An invalid profile no longer leads to HTTP 500 during validation.
-
-**NiceGUI page:** `/server-manager` (NiceGUI) requires `api:write`; read-only access remains reserved for the React UI.
-
-**`auto_enable_on_install=False`** — before first use, the catalog files must be reviewed and adjusted if necessary.
+**`auto_enable_on_install=False`** — before first use, activate your own catalog or decide to start with the demo catalog.
 
 ---
 
@@ -219,8 +227,22 @@ Table: `server_manager_servers`
 | `writeback` | bool | Source can persist changes (otherwise read-only) |
 | `sync_state` / `sync_error` | string, nullable | Writeback status: empty = in sync, `pending`, `failed` (+ error text) |
 | `ci_id` | string(36), nullable, index | Entity Registry UUID of the Configuration Item; join key for the maintenance read model |
+| `config` | JSON, nullable | Field values as declared by the product in the catalog (extension storage — a new catalog field needs no column) |
+| `config_schema` | int, nullable | Layout version of `config` |
+| `revision` | int | Optimistic-locking counter; every accepted change increments it |
+| `catalog_version` / `catalog_hash` | string, nullable | Catalog state of the last evaluation |
+| `workflow_state` / `workflow_entered_at` | string / datetime, nullable | State in the catalog workflow |
+| `lifecycle` | JSON, nullable | Confirmed events, locked fields, evidence references, baseline of the last active configuration |
+| `evaluation` | JSON, nullable | Summary of the last evaluation |
+| `created_by` | string, nullable | Requester |
 | `created_at` | datetime | Creation timestamp |
 | `updated_at` | datetime | Last change timestamp |
+
+Tables added in 2.0 (created idempotently under the bootstrap lock; existing rows receive `config` once, see [`docs/catalog/migration.md`](docs/catalog/migration.md)):
+
+- `server_manager_catalog_releases` — immutable catalog states: `catalog_id`, `version`, `mode`, `content_hash` (unique), `files` (JSON path → text), `active`, `note`, `created_by`, `created_at`, `activated_at`.
+- `server_manager_approvals` — recorded decisions: `server_id`, `approval_type`, `decision_kind`, `subject`, `fingerprint` (approved scope), `decision`, `decided_by`, `decided_role`, `decided_at`, `valid_until`, `reason`, `evidence` (reference), `config_revision`, `catalog_hash`.
+- `server_manager_history` — audit trail: `server_id` (NULL = catalog level), `at`, `actor`, `action`, `revision`, `catalog_hash`, `detail` (field names and ids, never values).
 
 Table: `server_manager_maintenance` (read model of the maintenance windows, since 1.4.0; created by the
 existing `create_all` under the bootstrap lock)
@@ -256,6 +278,9 @@ pip install -r requirements-dev.txt
 # Run tests
 pytest
 
+# Validate the demo catalog and run its YAML tests (no platform needed)
+python -m app.engine check examples --tests
+
 # Type checking
 mypy .
 
@@ -266,4 +291,4 @@ ruff check .
 black --check .
 ```
 
-The model and controller layers are testable without a running core. `ModuleContext` can be mocked for lifecycle tests.
+The engine (`app/engine`) is testable without any platform; the model and controller layers without a running core. `ModuleContext` can be mocked for lifecycle tests.

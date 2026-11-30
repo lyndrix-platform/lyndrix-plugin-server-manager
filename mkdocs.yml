@@ -26,3 +26,16 @@ nav:
   - Home: index.md
   - Usage: usage.md
   - Configuration: configuration.md
+  - Catalog:
+      - Overview: catalog/index.md
+      - Catalog format: catalog/catalog-format.md
+      - Rule language: catalog/rule-language.md
+      - Operator reference: catalog/operators.md
+      - Units and time: catalog/units-and-time.md
+      - Tests and tools: catalog/tests-and-tools.md
+      - API: catalog/api.md
+      - Security: catalog/security.md
+      - Migration to 2.0: catalog/migration.md
+      - Requirement coverage: catalog/coverage.md
+      - As-is analysis: catalog/as-is-analysis.md
+      - Implementation plan: catalog/implementation-plan.md

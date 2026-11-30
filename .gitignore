@@ -3,8 +3,8 @@ __pycache__/
 *.py[codz]
 *$py.class
 
-catalog/
-example/
+/catalog/
+/example/
 vendor/
 
 # C extensions

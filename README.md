@@ -1,74 +1,79 @@
 # lyndrix-server-manager
 
-Lyndrix plugin for server lifecycle management, built around YAML catalogs instead of hardcoded Python lists.
+Lyndrix plugin for server inventory and ordering, driven entirely by a YAML catalog: products,
+variants, fields, limits, option relations, derived order items, prices, forms, workflows, approvals,
+exports and tests are data. The plugin code contains none of them.
 
 ## Project structure
 
 ```
-entrypoint.py          — manifest, lifecycle hooks (pure wiring layer)
+entrypoint.py            — manifest, lifecycle hooks (pure wiring layer)
 app/
-  model/
-    catalog.py         — YAML/JSON catalog loader + rule evaluator
-    database.py        — DB session helpers + table bootstrap
-    models.py          — SQLAlchemy model (server_manager_servers table)
-  controller/
-    service.py         — CRUD + event emission (singleton: server_manager_service)
-    configurator/      — 3-step guided add/edit dialog
-  ui/
-    page.py            — Main /server-manager page
-    overview.py        — Server list with search / filter
-    settings.py        — Plugin settings + catalog/event-bus documentation
-    widget.py          — Compact dashboard widget
-examples/              — Annotated sample catalog files
-tests/                 — Smoke tests
+  engine/                — the catalog engine: a pure library (PyYAML + stdlib)
+    yamlio.py              strict YAML reader with positions
+    expr.py                expression language and operator registry
+    schema.py, spec.py     catalog schema (source of schemas/v3/*.json)
+    loader.py              read → validate → immutable snapshot
+    evaluate.py            the evaluation service (choices, checks, derivations, form)
+    rules.py, model.py     rule execution, typed values and domains
+    pricing.py, workflow.py, export.py
+    testing.py, __main__.py  YAML test runner and CLI
+  model/                 — SQLAlchemy models, table bootstrap, active catalog store
+  controller/            — inventory service, configurator / workflow / approval logic
+  api.py                 — REST surface (the only way in for every client)
+  ui/widget.py           — dashboard widget
+src/ui/                  — React UI, rendered from catalog metadata
+examples/                — synthetic demo catalog "Nimbus" incl. its YAML tests
+schemas/v3/              — generated JSON Schema files
+docs/catalog/            — format, rule language, operators, API, security, migration
+tests/                   — pytest suite
 ```
 
-## What lives in the catalog
+## The catalog
 
-The plugin loads configuration from `catalog/` at runtime (site-specific, not tracked in git; when it is missing or empty the bundled `examples/` catalog is served as a whole):
+A catalog is a directory with a manifest (`catalog.yml`) that registers its files and the sections each
+may contain. File names carry no meaning. The engine reads it strictly, validates structure, references
+and semantics, and activates it as one immutable snapshot — or not at all.
 
-- `hardware.yml` for CPUs, RAM, storage, network and server type options.
-- `environments.yml` for provider/stage pairs and the profile each environment belongs to.
-- `profiles.yml` for EDC/FCE feature flags, validation rules, and configurator UI limits.
-- `products.yml` for product-level constraints, service classes, OS variants, and matrices.
-- `settings.yml` for global values shared across the UI, such as server statuses and OS types.
+```bash
+python -m app.engine check examples --tests     # validate + run the catalog's own tests
+python -m app.engine test examples --file my-private-tests.yml
+python -m app.engine evaluate examples request.yml
+```
 
-## Runtime API
+The tool needs no running platform and sends nothing anywhere.
 
-The catalog loader lives in `app/model/catalog.py` and is used by the controller and UI layers.
+At runtime the active catalog is, in this order: the active **release** stored in the platform database
+(`POST /catalog/releases`, cluster-wide), a catalog **directory** inside the plugin root (`catalog/`,
+git-ignored), or the bundled **demo catalog** in `examples/`.
 
-- `svc.catalog.hardware()` returns `HardwareCatalog`.
-- `svc.catalog.environments()` returns `EnvironmentCatalog`.
-- `svc.catalog.profiles()` returns `ProfileCatalog`.
-- `svc.catalog.products()` returns `ProductCatalog`.
-- `svc.catalog.settings()` returns `SettingsCatalog`.
-- `svc.catalog.reload()` forces a re-read from disk.
+Start with [docs/catalog/index.md](docs/catalog/index.md).
 
-The new profile helpers used by the configurator are:
+## One engine
 
-- `get_ram_manual_max(profile_id)`
-- `get_disk_count_options(profile_id)`
-- `get_vm_disk_size_steps(profile_id)`
-- `get_storage_manual_max(profile_id)`
+The React UI, the REST API, the catalog tests and the CLI all call the same `Engine`:
 
-`SettingsCatalog` provides:
+- `evaluate` — checks with outcome / severity / effect, missing inputs, approvals, derived values,
+  order items, price, orderability
+- `form` — the resolved form: layout, widgets, field states, choices with the reasons a choice is not
+  available
+- `choices`, `normalize`, `diff`, `compare` (two catalog states), `export`
 
-- `get_statuses()` for ordered status definitions.
-- `get_status_ids()` for the canonical server status list.
-- `get_os_types()` and `get_os_type_map()` for OS dropdowns.
+User input and trusted context are separate: the evaluation date, event dates, approvals and group
+members come from the database, never from a request.
 
-## Configuration examples
+## Development
 
-`examples/` contains a compact, annotated example set of all five catalog files. Use it as a reference when adding new fields or when you want to understand how the UI derives its options from YAML.
+```bash
+pip install -r requirements-dev.txt
+pytest                      # inside a Lyndrix core environment (see tests/conftest.py)
+python -m app.engine check examples --tests
+npm run build               # React bundle → ui_static/ui_bundle.js
 
-## Development flow
+# regenerate the reference files after changing operators or the schema
+python -m app.engine operators > docs/catalog/operators.md
+python -m app.engine schema schemas/v3
+```
 
-1. Edit the YAML catalog file that owns the behavior you want to change.
-2. Reload the catalog from the UI or call `svc.catalog.reload()`.
-3. Verify the change in the configurator or overview screens.
-
-## Notes
-
-- Status ordering and labels now come from `catalog/settings.yml`.
-- Profile-specific configurator limits now come from `catalog/profiles.yml`.
-- The Python code should stay thin and defer catalog-specific values to YAML whenever possible.
+Everything in this repository — examples, tests, documentation — uses invented data. Operator catalogs
+do not belong here.

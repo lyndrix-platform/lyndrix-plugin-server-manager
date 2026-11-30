@@ -1,0 +1,108 @@
+# Prices are synthetic and use the invented currency "NBC" (Nimbus credits).
+price_lists:
+  - id: list-2031
+    label: Price list 2031
+    currency: NBC
+    window: prices-2031
+    applies_to: {products: [virtual-server]}
+    rounding: {mode: half_up, digits: 2, level: line}
+    items:
+      - id: setup
+        label: Setup
+        charge: one_time
+        model: flat
+        amount: 150
+        when: {eq: [$context.operation, create]}
+      - id: compute
+        label: vCPU
+        charge: recurring
+        period: month
+        model: per_unit
+        quantity: {basis: ordered, value: {mul: [$input.vcpu, $derived.instances]}, unit: vcpu}
+        unit_price: 12.5
+      - id: memory
+        label: Memory
+        charge: recurring
+        period: month
+        model: graduated
+        # Graduated: each band is priced on its own.
+        quantity: {basis: ordered, value: {mul: [$input.ram, $derived.instances]}, unit: GiB}
+        tiers:
+          - {up_to: 64, unit_price: 3}
+          - {up_to: 256, unit_price: 2.5}
+          - {up_to: null, unit_price: 2}
+      - id: storage
+        label: Storage
+        charge: recurring
+        period: month
+        model: volume
+        # Ordered in 10 GiB steps, priced per 100 GiB, first 50 GiB included.
+        quantity:
+          basis: provisioned
+          value: $derived.storage_total
+          unit: GiB
+          per: 100
+          rounding: {step: 10, mode: ceiling}
+          included: 50
+        tiers:
+          - {up_to: 10, unit_price: 9}
+          - {up_to: null, unit_price: 7.5}
+        minimum_charge: 5
+      - id: data-transfer
+        label: Data transfer (estimate)
+        charge: usage
+        period: month
+        model: per_unit
+        quantity: {basis: forecast, value: $input.forecast_egress, unit: GB, per: 1000}
+        unit_price: 40
+        when: {is_set: $input.forecast_egress}
+      - id: backup
+        label: Backup
+        charge: recurring
+        period: month
+        model: per_unit
+        quantity: {basis: provisioned, value: $derived.storage_total, unit: GiB, per: 100}
+        unit_price: {if: {when: {in: [backup-extended, $input.options]}, then: 6, else: 2.5}}
+        when: {intersects: [$input.options, [backup-basic, backup-extended]]}
+      - id: cluster-volume
+        label: Shared cluster volume
+        charge: recurring
+        period: month
+        scope: shared
+        share_key: {concat: ["cluster-volume:", $input.cluster]}
+        model: flat
+        amount: 30
+        when: {is_set: $input.cluster}
+    adjustments:
+      - id: gold-surcharge
+        label: Gold service surcharge
+        kind: surcharge
+        percent: 20
+        base: items
+        items: [compute, memory]
+        charge: recurring
+        order: 1
+        when: {eq: [$input.service_class, gold]}
+      - id: introductory-discount
+        label: Introductory discount (first three months)
+        kind: discount
+        percent: 10
+        base: running
+        charge: recurring
+        order: 2
+        when: {in_window: {window: introductory-period}}
+
+  - id: list-2032
+    label: Price list 2032
+    currency: NBC
+    window: prices-2032
+    applies_to: {products: [virtual-server]}
+    rounding: {mode: half_up, digits: 2, level: total}
+    items:
+      - id: compute
+        label: vCPU
+        charge: recurring
+        period: month
+        model: per_unit
+        quantity: {basis: ordered, value: $input.vcpu, unit: vcpu}
+        unit_price: 13
