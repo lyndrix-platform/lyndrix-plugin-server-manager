@@ -61,8 +61,8 @@ Design decisions:
 | 6 | Service properties and responsibilities as typed catalog objects | A9, B5, B6 | done |
 | 7 | Workflows, approvals, deadlines, revision consistency, extension storage | A2.2 (storage), A11, B7, B9, B10 | done |
 | 8 | Evaluation service API, result format, export profiles | A12 | done |
-| 9 | Metadata-driven UI: form metadata, choices with reasons, generic renderer | A10 | done |
-| 10 | Catalog tests in YAML, local check tool, synthetic example catalog, blind acceptance suite | A15, A16, B12 | done |
+| 9 | Metadata-driven UI: form metadata, choices with reasons, generic renderer | A10 | done; type-checked and built, not yet verified in a browser |
+| 10 | Catalog tests in YAML, local check tool, synthetic example catalog, blind acceptance suite | A15, A16, B12 | done except the blind acceptance suite (A16) |
 | 11 | Documentation set: language and operator reference, units and time semantics, merge rules, API, migration, security concept | A17 | done |
 
 The status column is maintained in [requirement coverage](coverage.md), which lists every chapter with

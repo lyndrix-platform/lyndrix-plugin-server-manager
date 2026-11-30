@@ -12,7 +12,7 @@ under `tests/`.
 
 | Chapter | Implemented in | Shown by | Open |
 |---|---|---|---|
-| A1 Development goal: YAML only | whole engine; no product knowledge in `app/` or `src/ui/` | blind acceptance suite (`acceptance/`), `test_catalog_reference.py::test_public_files_carry_no_operator_content` | — |
+| A1 Development goal: YAML only | whole engine; no product knowledge in `app/` or `src/ui/` | demo catalog and its tests, `test_catalog_reference.py::test_public_files_carry_no_operator_content` | the formal proof (A16) is open |
 | A2.1 Manifest | `schema.MANIFEST`, `loader._read_manifest`, `_read_files` | `test_engine_loader.py`, `examples/tests/catalog.yml` | units, calendars and parameters are registered sections, not manifest keys |
 | A2.2 Extensible data objects | `schema.FIELD`, `model.py` (types, required, default, domain, source, visibility, classification, checks, export), `ServerRecord.config` | `test_engine_evaluate.py`, `test_configurator_service.py` | — |
 | A2.3 Strict validation | `spec.Obj` (unknown keys), `loader` (duplicate ids, references, cycles), `yamlio` (duplicate keys) | `examples/tests/catalog.yml`, `test_engine_loader.py` | — |
@@ -32,7 +32,7 @@ under `tests/`.
 | A13 Security | see [security](security.md) | `test_configurator_api.py`, `test_catalog_reference.py`, `test_engine_expr.py` | — |
 | A14 Operation and versions | `model/catalog.CatalogStore`, releases, `check_catalog` (impact), `evaluate_stored`, `Engine.compare` | `test_configurator_service.py` (release, rejected reload, comparison) | no automatic converter for 1.x catalogs (decision: one format; guide in [migration](migration.md)) |
 | A15 Catalog tests | `testing.py`, CLI | `examples/tests/*.yml`, `test_engine_cli.py` | — |
-| A16 Proof "YAML only" | — | `acceptance/` — a second synthetic catalog written from the documentation alone, loaded and tested without code changes (`test_acceptance_suite.py`) | see the suite's own notes |
+| A16 Proof "YAML only" | — | not delivered yet | **open:** the additional synthetic catalog suite written without knowledge of the implementation does not exist yet. An operator catalog with 12 products was converted to schema 3 outside this repository; that needed no change to the format, but it exposed engine defects that were then fixed in code (`test_field_findings.py`) |
 | A17 Deliverables | `schemas/v3/`, `docs/catalog/*`, `examples/`, CLI, test runner | sync tests in `test_catalog_reference.py` | — |
 
 ## B — corrections and detail requirements
