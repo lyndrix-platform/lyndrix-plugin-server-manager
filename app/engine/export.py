@@ -56,7 +56,18 @@ def _cell(runner: RuleRunner, value: Any, spec: Mapping[str, Any] | None) -> Any
         number = value.value if isinstance(value, Quantity) else to_decimal(value)
         rounded = round_decimal(number, digits=int(spec["digits"]), mode=spec.get("mode", "half_up"))
         return format(rounded, f".{int(spec['digits'])}f")
-    return to_plain(value)
+    return _without_states(to_plain(value))
+
+
+def _without_states(value: Any) -> Any:
+    """Unavailable values nested inside an exported structure become ``null``."""
+    if isinstance(value, dict):
+        if set(value) == {"$state"}:
+            return None
+        return {key: _without_states(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_without_states(item) for item in value]
+    return value
 
 
 def _csv_text(value: Any) -> str:

@@ -652,6 +652,9 @@ class _Run:
             "derived": {"values": to_plain({k: v for k, v in self.derived.items() if k != OPTIONS_FIELD}),
                         "options": self.options, "changes": self.changes, "confirmations": self.confirmations},
             "items": self.items, "price": price_result, "objects": objects,
+            # Outputs the operation declares (export profile ids) and the state it leads to.
+            "outputs": [str(e) for e in (self.operation or {}).get("exports") or ()],
+            "target_state": (self.operation or {}).get("to_state"),
         }
 
 
@@ -703,9 +706,21 @@ class Engine:
         excluded = set(map(str, profile.get("exclude_classifications") or ())) | set(map(str, excluded_classifications))
         run, result = self._execute(request, True, None)
         fields = (run.product or {}).get("fields") or ()
+        visible = filter_classified(self.catalog, fields, run.values, excluded)
+        # Export behaviour declared on the field: `include: false` keeps a value
+        # out of every export, `name` is the key it is exported under.
+        exported: dict[str, Any] = {}
+        for spec in fields:
+            behaviour = spec.get("export") or {}
+            field_id = str(spec["id"])
+            if behaviour.get("include", True) is False:
+                visible.pop(field_id, None) if isinstance(visible, dict) else None
+            elif isinstance(visible, Mapping) and field_id in visible:
+                exported[str(behaviour.get("name") or field_id)] = visible[field_id]
         roots: dict[str, Any] = {
-            "input": filter_classified(self.catalog, fields, run.values, excluded),
-            "result": {**result, "values": filter_classified(self.catalog, fields, result["values"], excluded)},
+            "input": visible, "exported": exported,
+            "result": {**result, "values": {k: v for k, v in filter_classified(
+                self.catalog, fields, result["values"], excluded).items() if k in visible or k not in run.values}},
             "derived": run.derived, "context": run.context, "product": run.product or {},
             "variant": run.variant or {}, "catalog": self.catalog.describe(),
             "record": dict(record or {}), "records": list(records or ()),

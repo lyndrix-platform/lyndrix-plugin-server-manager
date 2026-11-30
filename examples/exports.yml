@@ -30,6 +30,8 @@ exports:
         memory_gib: {magnitude: {value: $input.ram, unit: GiB}}
         storage_gib: {magnitude: {value: $derived.storage_total, unit: GiB}}
       cost_center: $input.cost_center
+      # `exported` holds every field that may be exported, under its export name.
+      fields: {object: {memory: $exported.memory, key_reference: $exported.key_reference}}
       orderable: $result.orderable
   # A list export over many stored records, grouped by environment.
   - id: inventory-list

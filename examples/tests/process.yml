@@ -136,6 +136,7 @@ tests:
         variant: vs-standard
         sizing: {vcpu: 4, memory_gib: 16, storage_gib: 40}
         cost_center: null
+        fields: {memory: {value: 16, unit: GiB}, key_reference: null}
         orderable: true
 
   - id: grouped-list-export

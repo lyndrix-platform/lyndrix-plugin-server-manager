@@ -66,6 +66,7 @@ products:
         required: true
         widget: tiles
         presets: [2, 4, 8, 16, 32, 64, 128, 256]
+        export: {name: memory}
         domain:
           intervals: [{min: 2, max: 256, step: 2}]
           exceptions:
@@ -96,6 +97,7 @@ products:
         required: {eq: [$input.encrypted, true]}
         when_hidden: clear
         classification: confidential
+        export: {include: false}
       - {id: cluster, type: identifier, label: Cluster group, group_key: true,
          help: "Members of one group are checked together."}
       - {id: forecast_egress, type: quantity, unit: GB, label: Expected monthly data transfer}

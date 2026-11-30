@@ -52,7 +52,7 @@ DEFAULT_TIME_BUDGET_S = 3.0
 MAX_PATTERN_LENGTH = 200
 
 NAMESPACES = ("input", "existing", "derived", "catalog", "context", "product", "variant",
-              "result", "record", "records")
+              "result", "record", "records", "exported")
 
 
 class Budget:

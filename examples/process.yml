@@ -4,6 +4,7 @@ operations:
     from_states: [none]
     purposes: [new_order]
     to_state: ordered
+    exports: [order-sheet, configuration-document]
   - id: change
     label: Change
     from_states: [active]
