@@ -32,7 +32,7 @@ from .yamlio import read_document
 from . import workflow as wf
 
 
-class _Dumper(yaml.SafeDumper):
+class _Dumper(getattr(yaml, "CSafeDumper", yaml.SafeDumper)):
     pass
 
 

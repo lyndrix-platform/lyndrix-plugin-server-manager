@@ -43,7 +43,22 @@ _NEW_COLUMNS = {
     "sync_state": "VARCHAR(16)",
     "sync_error": "TEXT",
     "ci_id": "VARCHAR(36)",
+    # 2.0 — catalog-driven configuration. Additive only: existing rows keep
+    # every column they had.
+    "config": "JSON",
+    "config_schema": "INTEGER",
+    "revision": "INTEGER NOT NULL DEFAULT 1",
+    "catalog_version": "VARCHAR(96)",
+    "catalog_hash": "VARCHAR(64)",
+    "workflow_state": "VARCHAR(64)",
+    "workflow_entered_at": "DATETIME",
+    "lifecycle": "JSON",
+    "evaluation": "JSON",
+    "created_by": "VARCHAR(255)",
 }
+
+# Layout version of ServerRecord.config written by this release.
+CONFIG_SCHEMA = 1
 
 # Indexes create_all() never adds to an existing table (name → (unique, columns)).
 _INDEXES = {
@@ -93,7 +108,10 @@ def ensure_tables() -> None:
             log.info(f"DB: create_all lost a bootstrap race ({exc}); re-checking")
             _Base.metadata.create_all(db_instance.engine, checkfirst=True)
         _migrate_columns()
-    log.info(f"DB: {_TABLE} and server_manager_maintenance tables ready")
+        migrated = migrate_legacy_configs()
+    if migrated:
+        log.info(f"DB: migrated {migrated} server record(s) to the catalog-driven configuration layout")
+    log.info(f"DB: {_TABLE} and its companion tables are ready")
 
 
 def _run_ddl(conn, statement: str) -> bool:
@@ -144,6 +162,51 @@ def _migrate_columns() -> None:
         with engine.begin() as conn:
             if _run_ddl(conn, f"CREATE {kind} {if_not_exists}{name} ON {_TABLE} ({columns})"):
                 log.info(f"DB: migrated — added index {name}")
+
+
+def legacy_config(record) -> dict:
+    """Configuration values of a pre-2.0 record.
+
+    Nothing is dropped: the free-form hardware profile becomes the field values
+    and the former fixed columns are added under plain names, so a catalog can
+    declare matching fields and evaluate the record. The old columns stay
+    untouched.
+    """
+    values = dict(record.hardware_profile or {})
+    for key, column in (("server_type", "server_type"), ("os_family", "os_family_id"),
+                        ("os_version", "os_version_id"), ("service_class", "service_class_id"),
+                        ("os_type", "os_type")):
+        value = getattr(record, column)
+        if value not in (None, "") and key not in values:
+            values[key] = value
+    return values
+
+
+def migrate_legacy_configs(batch: int = 200) -> int:
+    """Give every record written before 2.0 a ``config`` (idempotent, chunked).
+
+    Runs under the bootstrap lock on every start; rows that already have a
+    configuration are never touched, so a second run (or a peer instance) is a
+    no-op. Short committed batches keep it below the statement timeout.
+    """
+    from sqlalchemy import select
+
+    from .models import ServerRecord
+
+    total = 0
+    while True:
+        with get_session() as session:
+            rows = session.execute(
+                select(ServerRecord).where(ServerRecord.config.is_(None)).limit(batch)
+            ).scalars().all()
+            pending = [row for row in rows if row.config is None]
+            for row in pending:
+                row.config = legacy_config(row)
+                row.config_schema = CONFIG_SCHEMA
+            session.commit()
+        total += len(pending)
+        if len(rows) < batch or not pending:
+            return total
 
 
 def retry_write(fn: Callable[[], T], *, attempts: int = 4, pause: float = 0.05) -> T:

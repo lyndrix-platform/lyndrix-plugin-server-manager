@@ -25,6 +25,10 @@ MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_NODES = 200_000
 MAX_DEPTH = 48
 
+# libyaml (when installed) parses an order of magnitude faster; the node tree
+# and its marks are the same, so strictness and positions do not depend on it.
+_Composer = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 _FLOAT_TAG = "tag:yaml.org,2002:float"
 _MERGE_TAG = "tag:yaml.org,2002:merge"
 
@@ -57,6 +61,7 @@ class _Reader:
         self.loader = loader
         self.lines: dict[tuple, int] = {}
         self.count = 0
+        self.seen: set[int] = set()
 
     def fail(self, code: str, message: str, node: yaml.Node, path: tuple) -> CatalogError:
         return CatalogError([
@@ -70,6 +75,11 @@ class _Reader:
         if depth > MAX_DEPTH:
             raise self.fail("YAML_TOO_DEEP", f"nesting deeper than {MAX_DEPTH}", node, path)
         self.lines[path] = node.start_mark.line + 1
+        if not isinstance(node, yaml.ScalarNode):
+            # An alias makes the composer hand out the same node twice.
+            if id(node) in self.seen:
+                raise self.fail("YAML_ALIAS", "anchors and aliases are not supported", node, path)
+            self.seen.add(id(node))
         if isinstance(node, yaml.MappingNode):
             result: dict = {}
             for key_node, value_node in node.value:
@@ -108,14 +118,19 @@ def parse_yaml(text: str, file: str = "<string>") -> Document:
     """Parse one YAML document strictly. Raises :class:`CatalogError`."""
     if len(text.encode("utf-8")) > MAX_FILE_BYTES:
         raise CatalogError([Diagnostic("YAML_TOO_LARGE", f"file larger than {MAX_FILE_BYTES} bytes", file=file)])
-    loader = yaml.SafeLoader(text)
+    if "&" in text or "*" in text:
+        # Only texts that can contain an anchor or alias pay for the token scan.
+        try:
+            for token in yaml.scan(text, Loader=_Composer):
+                if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)):
+                    raise CatalogError([Diagnostic(
+                        "YAML_ALIAS", "anchors and aliases are not supported", "error", file,
+                        line=token.start_mark.line + 1,
+                    )])
+        except yaml.YAMLError:
+            pass  # reported with its position by the composer below
+    loader = _Composer(text)
     try:
-        for token in yaml.scan(text, Loader=yaml.SafeLoader):
-            if isinstance(token, (yaml.AnchorToken, yaml.AliasToken)):
-                raise CatalogError([Diagnostic(
-                    "YAML_ALIAS", "anchors and aliases are not supported", "error", file,
-                    line=token.start_mark.line + 1,
-                )])
         node = loader.get_single_node()
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)

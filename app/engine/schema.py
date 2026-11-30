@@ -159,6 +159,7 @@ _FIELD_KEYS: dict[str, Spec] = {
     "presets": List(Scalar).doc("Suggested values shown as tiles next to a free input."),
     "placeholder": Text, "icon": Str(),
     "bind": Str(RECORD_COLUMNS).doc("Inventory record column that receives this value on save."),
+    "group_key": Bool().doc("The value names a group; rules reach the other members with `members`."),
     "provenance": PROVENANCE,
 }
 
@@ -529,4 +530,7 @@ MANIFEST = Obj({
         "max_choices": Num(integer=True, minimum=1),
     }),
     "activation": Obj({"run_tests": Bool()}),
+    "classifications": Map(List(Ident())).doc(
+        "Field classification → catalog roles that may read it. Unlisted classifications are "
+        "readable by everyone with read access."),
 }, required=("schema_version", "catalog", "files"))

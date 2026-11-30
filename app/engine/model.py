@@ -144,8 +144,9 @@ class Normalizer:
         for field_id, field in declared.items():
             path = f"{base}.{field_id}"
             if field["type"] == "computed":
-                if field_id in raw:
-                    self.finding(path, "FIELD_NOT_EDITABLE", f"'{field_id}' is computed and cannot be set.")
+                # A computed value is never taken from the input: whatever a
+                # client sends back (usually the engine's own earlier result)
+                # is replaced by the fresh computation.
                 continue
             if field_id not in raw:
                 if "default" in field:

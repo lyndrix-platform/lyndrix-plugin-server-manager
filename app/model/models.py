@@ -52,6 +52,24 @@ class ServerRecord(_Base):
     # "failed" = the source reported an error (see sync_error).
     sync_state = Column(String(16), nullable=True)
     sync_error = Column(Text, nullable=True)
+    # ── Catalog-driven configuration (schema 3) ──────────────────────────────
+    # Typed field values as declared by the product in the catalog. This is the
+    # versioned extension storage: a new catalog field never needs a new column.
+    config = Column(JSON(none_as_null=True), nullable=True)
+    config_schema = Column(Integer, nullable=True)   # layout version of `config`
+    # Optimistic-locking counter of the configuration; every accepted write
+    # increments it and must name the revision it was based on.
+    revision = Column(Integer, nullable=False, default=1)
+    # Catalog state the configuration was last evaluated against.
+    catalog_version = Column(String(96), nullable=True)
+    catalog_hash = Column(String(64), nullable=True)
+    workflow_state = Column(String(64), nullable=True)
+    workflow_entered_at = Column(DateTime, nullable=True)
+    # {"events": {id: {at, confirmed}}, "locked": [...], "evidence": {...}}
+    lifecycle = Column(JSON(none_as_null=True), nullable=True)
+    # Summary of the last evaluation (orderable, completeness, shared keys, …).
+    evaluation = Column(JSON(none_as_null=True), nullable=True)
+    created_by = Column(String(255), nullable=True)
 
     @property
     def read_only(self) -> bool:
@@ -84,6 +102,16 @@ class ServerRecord(_Base):
             "read_only": self.read_only,
             "sync_state": self.sync_state,
             "sync_error": self.sync_error,
+            "config": self.config,
+            "config_schema": self.config_schema,
+            "revision": int(self.revision or 1),
+            "catalog_version": self.catalog_version,
+            "catalog_hash": self.catalog_hash,
+            "workflow_state": self.workflow_state,
+            "workflow_entered_at": self.workflow_entered_at.isoformat() if self.workflow_entered_at else None,
+            "lifecycle": self.lifecycle or {},
+            "evaluation": self.evaluation,
+            "created_by": self.created_by,
             "ordered_by": self.ordered_by,
             "ordered_at": self.ordered_at.isoformat() if self.ordered_at else None,
             "created_at": self.created_at.isoformat() if self.created_at else None,
@@ -162,3 +190,94 @@ class MaintenanceTombstone(_Base):
     linger_minutes = Column(Integer, nullable=False)
     expires_at = Column(DateTime, nullable=False, index=True)
     created_at = Column(DateTime, nullable=False, default=func.now())
+
+
+class CatalogRelease(_Base):
+    """An immutable catalog state stored in the shared database.
+
+    The files of a validated catalog are kept by content hash, so every cluster
+    instance activates exactly the same state and an earlier state can still be
+    loaded to evaluate a configuration against the catalog it was checked with.
+    """
+
+    __tablename__ = "server_manager_catalog_releases"
+    __table_args__ = (
+        UniqueConstraint("content_hash", name="uq_server_manager_catalog_hash"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    catalog_id = Column(String(96), nullable=False)
+    version = Column(String(96), nullable=False)
+    mode = Column(String(16), nullable=False)
+    content_hash = Column(String(64), nullable=False)
+    files = Column(JSON, nullable=False)          # {relative path: file text}
+    active = Column(Boolean, nullable=False, default=False)
+    note = Column(Text, nullable=True)
+    created_by = Column(String(255), nullable=True)
+    created_at = Column(DateTime, nullable=False, default=func.now())
+    activated_at = Column(DateTime, nullable=True)
+
+
+class ApprovalRecord(_Base):
+    """A recorded decision. It covers one subject of one configuration state:
+    ``fingerprint`` hashes the covered field values, so a later change makes
+    the approval stale instead of silently carrying it over."""
+
+    __tablename__ = "server_manager_approvals"
+    __table_args__ = (
+        Index("ix_server_manager_approvals_server", "server_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    server_id = Column(Integer, nullable=False)
+    approval_type = Column(String(96), nullable=False)
+    decision_kind = Column(String(32), nullable=False)   # internal_decision | external_evidence | …
+    subject = Column(String(255), nullable=False)        # rule / check the decision is about
+    fingerprint = Column(String(64), nullable=False)     # approved scope
+    decision = Column(String(16), nullable=False)        # granted | rejected | revoked
+    decided_by = Column(String(255), nullable=False)
+    decided_role = Column(String(96), nullable=True)
+    decided_at = Column(DateTime, nullable=False)
+    valid_until = Column(DateTime, nullable=True)
+    reason = Column(Text, nullable=True)
+    evidence = Column(Text, nullable=True)               # reference to the proof, never the proof itself
+    config_revision = Column(Integer, nullable=False)
+    catalog_hash = Column(String(64), nullable=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id, "server_id": self.server_id, "type": self.approval_type,
+            "decision_kind": self.decision_kind, "subject": self.subject,
+            "fingerprint": self.fingerprint, "decision": self.decision,
+            "decided_by": self.decided_by, "decided_role": self.decided_role,
+            "decided_at": self.decided_at.isoformat() if self.decided_at else None,
+            "valid_until": self.valid_until.isoformat() if self.valid_until else None,
+            "reason": self.reason, "evidence": self.evidence,
+            "config_revision": self.config_revision, "catalog_hash": self.catalog_hash,
+        }
+
+
+class HistoryRecord(_Base):
+    """Audit trail of configuration changes, transitions, approvals and catalog activations."""
+
+    __tablename__ = "server_manager_history"
+    __table_args__ = (
+        Index("ix_server_manager_history_server", "server_id"),
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    server_id = Column(Integer, nullable=True)           # NULL = catalog level entry
+    at = Column(DateTime, nullable=False, default=func.now())
+    actor = Column(String(255), nullable=True)
+    action = Column(String(64), nullable=False)
+    revision = Column(Integer, nullable=True)
+    catalog_hash = Column(String(64), nullable=True)
+    detail = Column(JSON, nullable=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id, "server_id": self.server_id,
+            "at": self.at.isoformat() if self.at else None, "actor": self.actor,
+            "action": self.action, "revision": self.revision,
+            "catalog_hash": self.catalog_hash, "detail": self.detail or {},
+        }
