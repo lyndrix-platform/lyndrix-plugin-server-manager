@@ -247,6 +247,47 @@ class ConfigurationMixin:
         self._emit_catalog_changed("release")
         return status
 
+    def diagnostic_package(self) -> dict:
+        """A support bundle with a declared, checkable scope.
+
+        It contains identities, counts, hashes and diagnostics — never catalog
+        values, rules, prices or stored configurations. ``contents`` lists
+        exactly what is inside so the scope can be verified before sharing.
+        """
+        import hashlib
+
+        from ..engine import ENGINE_CAPABILITIES, SCHEMA_VERSION
+
+        status = self.catalog.status()
+        catalog = self.catalog.active
+        package: dict[str, Any] = {
+            "contents": ["engine", "catalog identity", "catalog source", "section item counts",
+                         "file names with content hashes", "catalog diagnostics", "catalog test summary"],
+            "excluded": ["catalog values, rules and prices", "provenance and source references",
+                         "stored configurations", "user names"],
+            "engine": {"schema_version": SCHEMA_VERSION, "capabilities": sorted(ENGINE_CAPABILITIES)},
+            "catalog": status["catalog"], "source": {"kind": status["source"].get("kind")},
+            "diagnostics": [{k: d.get(k) for k in ("code", "severity", "file", "path", "line")}
+                            for d in status["warnings"] + status["last_error"]],
+            "sections": {}, "files": [], "tests": None,
+        }
+        if catalog is not None:
+            package["sections"] = {name: len(items) for name, items in sorted(catalog.sections.items())
+                                   if not name.startswith("_")}
+            package["requires"] = list(catalog.manifest.get("requires") or ())
+            try:
+                files = self._active_release() if self.is_ready else None
+                texts = files["files"] if files else read_directory(self.catalog.effective_dir)
+                package["files"] = [{"path": name, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+                                    for name, text in sorted(texts.items())]
+            except (OSError, ValueError):
+                package["files"] = []
+            if catalog.section("tests"):
+                report = self.catalog.run_tests()
+                package["tests"] = {"total": report["total"], "passed": report["passed"],
+                                    "failed": [r["id"] for r in report["results"] if not r["ok"]]}
+        return package
+
     # ── Catalog projection for clients ───────────────────────────────────────
 
     def catalog_overview(self, actor: Actor) -> dict:
@@ -458,6 +499,43 @@ class ConfigurationMixin:
     def configurator_evaluate(self, payload: Mapping[str, Any], actor: Actor) -> dict:
         engine, request, _record = self._prepare(payload, actor)
         return self._public(engine.evaluate(request), engine.catalog, actor)
+
+    def configurator_normalize(self, payload: Mapping[str, Any], actor: Actor) -> dict:
+        """Typed, canonical values of an input plus its structural findings."""
+        engine, request, _record = self._prepare(payload, actor)
+        result = engine.normalize(request)
+        hidden = self._hidden_classifications(engine.catalog, actor)
+        product = engine.catalog.get("products", result.get("product"))
+        if hidden and product is not None:
+            result["values"] = filter_classified(engine.catalog, product.get("fields") or (), result["values"], hidden)
+        return result
+
+    def configurator_diff(self, payload: Mapping[str, Any], actor: Actor) -> dict:
+        """What a requested input would change compared with the stored configuration."""
+        engine, request, record = self._prepare(payload, actor)
+        if record is None:
+            raise ValueError("A stored server (server_id) is needed to compare with.")
+        after = engine.evaluate(request)
+        before = engine.evaluate(self._request_for(record, actor, utcnow()))
+        hidden = self._hidden_classifications(engine.catalog, actor)
+        product = engine.catalog.get("products", request["product"]) or {}
+
+        def visible(values: Any) -> Any:
+            return filter_classified(engine.catalog, product.get("fields") or (), values, hidden)
+
+        return {
+            "server": self._summary(record),
+            "values": engine.diff(visible(before["values"]), visible(after["values"])),
+            "evaluation": engine.diff(
+                {"orderable": before["orderable"], "completeness": before["completeness"],
+                 "checks": {c["id"]: c["outcome"] for c in before["checks"]},
+                 "items": {i["key"]: i["quantity"] for i in before["items"]},
+                 "price": (before["price"] or {}).get("totals")},
+                {"orderable": after["orderable"], "completeness": after["completeness"],
+                 "checks": {c["id"]: c["outcome"] for c in after["checks"]},
+                 "items": {i["key"]: i["quantity"] for i in after["items"]},
+                 "price": (after["price"] or {}).get("totals")}),
+        }
 
     def configurator_choices(self, payload: Mapping[str, Any], field_id: str, actor: Actor) -> dict:
         engine, request, _record = self._prepare(payload, actor)

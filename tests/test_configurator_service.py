@@ -335,7 +335,7 @@ def test_records_from_before_2_0_get_a_configuration(monkeypatch):
 
     svc = make_service(monkeypatch)
     old = svc.create_server({"name": "legacy-vm", "environment_id": "onprem:prod", "server_type": "vm",
-                             "os_family_id": "RHEL", "service_class_id": "SK2",
+                             "os_family_id": "tux", "service_class_id": "silver",
                              "hardware_profile": {"vcpu_count": 4, "ram_gb": 16}})
     with database.get_session() as s:   # simulate a row written by 1.x
         s.execute(text("UPDATE server_manager_servers SET config = NULL, config_schema = NULL"))
@@ -343,8 +343,8 @@ def test_records_from_before_2_0_get_a_configuration(monkeypatch):
     assert database.migrate_legacy_configs() == 1
     assert database.migrate_legacy_configs() == 0          # idempotent
     migrated = svc.get_server(old["id"])
-    assert migrated["config"] == {"vcpu_count": 4, "ram_gb": 16, "server_type": "vm", "os_family": "RHEL",
-                                  "service_class": "SK2"}
+    assert migrated["config"] == {"vcpu_count": 4, "ram_gb": 16, "server_type": "vm", "os_family": "tux",
+                                  "service_class": "silver"}
     assert migrated["hardware_profile"] == {"vcpu_count": 4, "ram_gb": 16} and migrated["revision"] == 1
     assert migrated["workflow_state"] is None
     with database.get_session() as s:

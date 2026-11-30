@@ -93,8 +93,10 @@ Further findings outside the FIX list:
 
 - The repository is public: operator catalogs stay outside (`catalog/` is git-ignored); every example,
   test and document uses invented products, names and numbers.
-- Existing five-file catalogs must keep working. Where a correction changes meaning, the change must be
-  visible (diagnostic, result state) and documented in the migration guide — never silent.
+- Stored servers must survive the upgrade without manual work.
+- Initially planned: keep the five-file catalogs loading in a compatibility mode. The owner decided
+  against it after this analysis — the old format cannot express several of the required distinctions
+  (see FIX-01, FIX-07, FIX-15), so 2.0 has one format and a [migration guide](migration.md).
 - The plugin must still load on cores without newer `ctx` helpers and in cluster mode
   (idempotent DDL under the bootstrap advisory lock, no in-process state another instance needs).
 - Blocking work (YAML parsing, evaluation, DB) stays off the event loop.

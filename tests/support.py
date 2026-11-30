@@ -16,12 +16,19 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 MANIFEST = {"schema_version": 3, "catalog": {"id": "test", "version": "1", "mode": "demo"}}
 
 
+class _PlainDumper(yaml.SafeDumper):
+    """No anchors/aliases for repeated Python objects — the strict reader rejects them."""
+
+    def ignore_aliases(self, data):
+        return True
+
+
 def write_catalog(directory: Path, sections: Mapping[str, Any], **manifest: Any) -> Path:
     """Write a one-file catalog with the given sections and return its directory."""
     directory.mkdir(parents=True, exist_ok=True)
     document = {**MANIFEST, **manifest, "files": [{"path": "all.yml", "sections": sorted(sections)}]}
-    (directory / "catalog.yml").write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
-    (directory / "all.yml").write_text(yaml.safe_dump(dict(sections), sort_keys=False), encoding="utf-8")
+    (directory / "catalog.yml").write_text(yaml.dump(document, Dumper=_PlainDumper, sort_keys=False), encoding="utf-8")
+    (directory / "all.yml").write_text(yaml.dump(dict(sections), Dumper=_PlainDumper, sort_keys=False), encoding="utf-8")
     return directory
 
 

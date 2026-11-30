@@ -5,6 +5,60 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0] - unreleased
+The Server Manager becomes a fully catalog-driven configurator. **Breaking:** the catalog format and the
+catalog-related REST routes change; stored servers are migrated automatically. See
+`docs/catalog/migration.md`. React bundle rebuild needed.
+
+### Added
+- **Catalog engine** (`app/engine`, pure library): strict YAML reader with file/line positions, manifest
+  with registered files and required engine capabilities, typed fields with domains (discrete values,
+  intervals, steps, conditional exceptions), a declarative expression language (operator reference in
+  `docs/catalog/operators.md`), rule templates, products with variants, bundles and compatibility
+  matrices, option relations, derivations with conflict and cycle detection, operations and time windows
+  (also relative to events), price lists, typed catalog objects, workflows, approval types, deadlines,
+  export profiles and provenance metadata.
+- **One evaluation service** for UI, API and tests. Checks carry three independent properties
+  (outcome `passed` / `failed` / `needs_input` / `requires_approval` / `not_applicable` / `unresolved`,
+  severity, effect); technical errors are reported separately; a configuration is orderable only when
+  nothing is open.
+- **Catalog tests in YAML** and a local tool: `python -m app.engine check|test|evaluate|compare|operators|schema`.
+- **Catalog releases** in the platform database (`POST /catalog/releases`, activate, dry-run check with
+  impact preview on stored servers); activation is all-or-nothing, a rejected reload keeps the previous
+  catalog.
+- **Configurator, workflow, approval, evidence, history and export routes**; optimistic locking with
+  `expected_revision`; approvals bound to the approved field values, revision and catalog state.
+- Tables `server_manager_catalog_releases`, `server_manager_approvals`, `server_manager_history`; columns
+  `config`, `config_schema`, `revision`, `catalog_version`, `catalog_hash`, `workflow_state`,
+  `workflow_entered_at`, `lifecycle`, `evaluation`, `created_by` on `server_manager_servers`.
+- Custom permissions `server_manager:review`, `server_manager:approve`, `server_manager:order` and the
+  roles `reviewer`, `approver`, `order_desk` (not mapped to any group by default). Catalog roles map to
+  platform permissions.
+- Events `server_manager:workflow_event`, `server_manager:workflow_notification`,
+  `server_manager:export_created`.
+- JSON Schema files under `schemas/v3/`, documentation under `docs/catalog/`.
+
+### Changed
+- The React UI is rendered from catalog metadata (forms, widgets, list view, workflow); it contains no
+  product logic.
+- `examples/` is a schema-3 demo catalog with synthetic data and its own tests.
+- `GET /catalog` returns a projection (products, environments, statuses, views) instead of the catalog
+  content; diagnostics are shown to administrators only.
+- `health()` reports `degraded` when no valid catalog is active or the last activation was rejected.
+- A configured server with a workflow can only be changed through the configurator; `PATCH /servers/{id}`
+  refuses the workflow-owned fields for it.
+
+### Removed
+- The 1.x five-file catalog format, its named rule handlers and the Python-syntax rule expressions.
+- `POST /validate` and `POST /catalog/evaluate-combo` (replaced by `POST /configurator/evaluate`,
+  `/configurator/form`, `/configurator/choices/{field}`).
+- The NiceGUI page, configurator and settings UI (NiceGUI is deprecated on the platform; the dashboard
+  widget stays).
+
+### Migration
+- Existing rows receive `config` from their former hardware profile and columns on first start
+  (idempotent, additive, cluster-safe). No manual step.
+
 ## [1.5.0] - 2026-11-15
 Security audit 2026-11. Minimum core unchanged.
 React bundle rebuild needed (`can_manage` flag in the settings view).

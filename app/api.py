@@ -494,6 +494,12 @@ def build_plugin_router(service: ServerManagerService) -> APIRouter:
     async def run_catalog_tests(identity: ApiIdentity = Depends(require_permission(PERM_ADMIN))):
         return await _call(service.catalog.run_tests)
 
+    @router.get("/catalog/diagnostics")
+    async def catalog_diagnostics(identity: ApiIdentity = Depends(require_permission(PERM_ADMIN))):
+        """Support bundle with a declared scope: identities, counts, hashes and
+        diagnostics — no catalog content (see ``contents`` / ``excluded``)."""
+        return await _call(service.diagnostic_package)
+
     @router.get("/catalog/releases")
     async def list_releases(identity: ApiIdentity = Depends(require_permission(PERM_ADMIN))):
         _ensure_ready()
@@ -558,6 +564,22 @@ def build_plugin_router(service: ServerManagerService) -> APIRouter:
     ):
         return await _call(service.configurator_evaluate, payload.model_dump(exclude_unset=True),
                            actor_of(identity, locale))
+
+    @router.post("/configurator/normalize")
+    async def configurator_normalize(
+        payload: ConfiguratorPayload,
+        identity: ApiIdentity = Depends(require_permission(PERM_READ)),
+    ):
+        return await _call(service.configurator_normalize, payload.model_dump(exclude_unset=True), actor_of(identity))
+
+    @router.post("/configurator/diff")
+    async def configurator_diff(
+        payload: ConfiguratorPayload,
+        identity: ApiIdentity = Depends(require_permission(PERM_READ)),
+    ):
+        """Compare the given input with the stored configuration of ``server_id``."""
+        _ensure_ready()
+        return await _call(service.configurator_diff, payload.model_dump(exclude_unset=True), actor_of(identity))
 
     @router.post("/configurator/choices/{field_id}")
     async def configurator_choices(

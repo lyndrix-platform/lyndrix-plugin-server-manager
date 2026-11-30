@@ -39,42 +39,45 @@ Design decisions:
   `requires_approval`, `not_applicable`, `unresolved`), severity and effect on the operation. Technical
   engine errors are reported separately.
 - **A snapshot is activated as a whole or not at all.** A failed reload keeps the previous snapshot.
-- **Catalogs without a manifest run in legacy mode** (schema 1/2, the five known files). Schema 3 is
-  opt-in via `catalog.yml`. Changed meanings are bound to the schema version and listed in the
-  migration guide.
+- **One catalog format.** After the as-is analysis the owner decided against keeping the 1.x
+  five-file format alive: schema 3 with a manifest is the only format, the shipped examples were
+  rewritten, and the [migration guide](migration.md) maps every old concept. Stored data is migrated
+  automatically.
+- **Catalog releases live in the platform database**, not on one instance's disk: every cluster
+  instance activates the same immutable state and earlier states stay loadable by hash.
+- **The UI is a renderer.** Forms, widgets, layout, list views and workflows are catalog metadata; the
+  NiceGUI configurator and the hard-coded React wizard are gone.
 
 ## Phases
 
 | Phase | Content | Requirement chapters | Status |
 |---|---|---|---|
 | 0 | As-is analysis, plan | — | done |
-| 1 | Engine foundation: strict YAML reader with positions, diagnostics, values (missing / empty / unknown / not applicable), decimals and units, time model, expression language with limits, operator registry | A3, A5.3, A7 (time), A13, B8 | see below |
-| 2 | Catalog system: manifest, registered files and sections, type system, schema files, reference and semantic checks, capabilities, immutable snapshot with content hash, atomic activation, provenance metadata | A2, A13, A14, A17, B4 | see below |
-| 3 | Product model and evaluation core: dimensions, products, variants, domains (values, intervals, steps, tables, exception ranges), resources, groups and shared resources, rules with scopes, templates, options, derivations, suggestions, operations and windows | A4, A5, A6, A7, B2, B3, B5, B11 | see below |
-| 4 | Corrections of the existing module: FIX-01…16 on the legacy accessors, legacy rule types as templates, one evaluation path for `/validate`, the matrix verdict and the configurators | B1, B12, final acceptance condition | see below |
-| 5 | Prices | A8 | see below |
-| 6 | Service properties and responsibilities as typed catalog objects | A9, B5, B6 | see below |
-| 7 | Workflows, approvals, deadlines, revision consistency, extension storage | A2.2 (storage), A11, B7, B9, B10 | see below |
-| 8 | Evaluation service API, result format, export profiles | A12 | see below |
-| 9 | Metadata-driven UI: form metadata, choices with reasons, generic renderer | A10 | see below |
-| 10 | Catalog tests in YAML, local check tool, synthetic example catalog, blind acceptance suite | A15, A16, B12 | see below |
-| 11 | Documentation set: language and operator reference, units and time semantics, merge rules, API, migration, security concept | A17 | see below |
+| 1 | Engine foundation: strict YAML reader with positions, diagnostics, values (missing / empty / unknown / not applicable), decimals and units, time model, expression language with limits, operator registry | A3, A5.3, A7 (time), A13, B8 | done |
+| 2 | Catalog system: manifest, registered files and sections, type system, schema files, reference and semantic checks, capabilities, immutable snapshot with content hash, atomic activation, provenance metadata | A2, A13, A14, A17, B4 | done |
+| 3 | Product model and evaluation core: dimensions, products, variants, domains (values, intervals, steps, tables, exception ranges), resources, groups and shared resources, rules with scopes, templates, options, derivations, suggestions, operations and windows | A4, A5, A6, A7, B2, B3, B5, B11 | done |
+| 4 | Corrections of the existing module: FIX-01…16 are properties of the new engine; the old accessors, handlers and both hard-coded configurators are removed, so no older path remains | B1, B12, final acceptance condition | done |
+| 5 | Prices | A8 | done |
+| 6 | Service properties and responsibilities as typed catalog objects | A9, B5, B6 | done |
+| 7 | Workflows, approvals, deadlines, revision consistency, extension storage | A2.2 (storage), A11, B7, B9, B10 | done |
+| 8 | Evaluation service API, result format, export profiles | A12 | done |
+| 9 | Metadata-driven UI: form metadata, choices with reasons, generic renderer | A10 | done |
+| 10 | Catalog tests in YAML, local check tool, synthetic example catalog, blind acceptance suite | A15, A16, B12 | done |
+| 11 | Documentation set: language and operator reference, units and time semantics, merge rules, API, migration, security concept | A17 | done |
 
 The status column is maintained in [requirement coverage](coverage.md), which lists every chapter with
 the implementing module, the tests and the open points.
 
-## Compatibility rules
+## Compatibility
 
-1. A directory without `catalog.yml` is a legacy catalog. Its five files, keys and rule types keep
-   their meaning.
-2. Corrections that are pure defects apply in every mode and are reported loudly:
-   duplicate ids, unknown rule types, rules without id, overlapping matrix rows, contradictory OS
-   mapping, invalid references in an input.
-3. Corrections that would change the meaning of valid legacy content (for example an explicitly empty
-   allow-list) apply from schema 3; in legacy mode the old meaning stays and a catalog warning names
-   the affected entry.
-4. Persistence changes are additive and idempotent. Existing records are not rewritten; a record
-   without extension data is evaluated as before.
+1. **Data**: additive columns and tables, idempotent migration of existing rows (`config` from the
+   former profile and columns). Nothing is dropped; 1.5 can still read the database.
+2. **Events and ingest**: topics, payloads and the ingest routes are unchanged; three workflow topics
+   were added.
+3. **Catalog**: breaking. A 1.x catalog directory is rejected with a pointer to the migration guide and
+   the bundled demo catalog is served until a schema-3 catalog is activated.
+4. **REST**: `/validate` and `/catalog/evaluate-combo` are replaced by the configurator routes;
+   `GET /catalog` returns a projection instead of the catalog content.
 
 ## Out of scope (explicitly)
 

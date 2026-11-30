@@ -1282,6 +1282,8 @@ def display(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return ", ".join(display(v) for v in value)
     if isinstance(value, Mapping):
+        if set(value) == {"value", "unit"}:   # a stored quantity
+            return f"{display(value['value'])} {value['unit']}"
         return str(to_plain(value))
     return str(value)
 
