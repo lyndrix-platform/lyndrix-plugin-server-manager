@@ -281,7 +281,13 @@ def build_plugin_router(service: ServerManagerService) -> APIRouter:
         server = await asyncio.to_thread(service.get_server, server_id)
         if server is None:
             raise HTTPException(status_code=404, detail=f"Unknown server id: {server_id}")
-        return {"server": await asyncio.to_thread(service.redact, server, actor_of(identity))}
+        actor = actor_of(identity)
+
+        def _run() -> dict:
+            visible = service.redact(server, actor)
+            return {"server": visible, "view": service.render_detail(visible, actor)}
+
+        return await asyncio.to_thread(_run)
 
     @router.post("/servers")
     async def create_server(

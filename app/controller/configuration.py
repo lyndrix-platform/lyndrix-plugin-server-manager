@@ -23,6 +23,7 @@ from ..engine import CatalogError
 from ..engine import workflow as wf
 from ..engine.diagnostics import EvalError
 from ..engine.export import filter_classified
+from ..engine.expr import display
 from ..engine.loader import Catalog
 from ..engine.rules import RuleRunner, approval_expiry, text_of
 from ..engine.timecalc import parse_instant
@@ -325,10 +326,49 @@ class ConfigurationMixin:
             "environments": environments,
             "statuses": plain("statuses", ("color", "terminal")),
             "operations": plain("operations", ("from_states",)),
-            "views": [to_plain(dict(v)) for v in catalog.section("views").values()],
+            "views": [self._view_layout(v, actor) for v in catalog.section("views").values()],
             "exports": exports,
             "roles": actor.roles,
         }
+
+    def _view_layout(self, view: Mapping[str, Any], actor: Actor) -> dict:
+        """The presentation part of a view: ids, labels, widgets — no expressions."""
+        def label(item: Mapping[str, Any]) -> str:
+            return text_of(item.get("label"), actor.locale) or str(item["id"])
+
+        return {
+            "id": str(view["id"]), "kind": view["kind"], "label": label(view),
+            "columns": [{"id": str(c["id"]), "label": label(c), "widget": c.get("widget", "text"),
+                         "width": c.get("width")} for c in view.get("columns") or ()],
+            "filters": [{"id": str(f["id"]), "label": label(f)} for f in view.get("filters") or ()],
+            "sections": [{"id": str(s["id"]), "label": label(s), "icon": s.get("icon")}
+                         for s in view.get("sections") or ()],
+        }
+
+    def render_detail(self, server: Mapping[str, Any], actor: Actor) -> dict | None:
+        """The catalog's detail view for one record: sections of label/value rows."""
+        catalog = self.catalog.active
+        view = next((v for v in (catalog.section("views").values() if catalog else ()) if v["kind"] == "detail"), None)
+        if catalog is None or view is None:
+            return None
+        runner = RuleRunner(catalog, {}, {"evaluation_date": utcnow()}, locale=actor.locale)
+        loc = {"row": server}
+        sections = []
+        for section in view.get("sections") or ():
+            rows = []
+            for row in section["rows"]:
+                try:
+                    shown = runner.condition(row.get("visible"), loc)
+                    value = runner.eval(row["value"], loc)
+                except EvalError:
+                    continue
+                if is_gap(shown) or not shown:
+                    continue
+                rows.append({"label": text_of(row["label"], actor.locale),
+                             "value": None if is_gap(value) else display(value)})
+            sections.append({"id": str(section["id"]), "icon": section.get("icon"), "rows": rows,
+                             "label": text_of(section.get("label"), actor.locale) or str(section["id"])})
+        return {"view": str(view["id"]), "sections": sections}
 
     def render_view_rows(self, servers: list[dict], actor: Actor) -> dict:
         """Evaluate the catalog's list view for stored records (columns, filters, search text)."""
@@ -351,6 +391,7 @@ class ConfigurationMixin:
             rows.append({
                 "id": server["id"],
                 "cells": {str(c["id"]): cell(c["value"]) for c in view.get("columns") or ()},
+                "colors": {str(c["id"]): cell(c["color"]) for c in view.get("columns") or () if "color" in c},
                 "filters": {str(f["id"]): cell(f["value"]) for f in view.get("filters") or ()},
                 "search": " ".join(str(v) for v in (cell(n) for n in view.get("search") or ()) if v is not None).lower(),
             })

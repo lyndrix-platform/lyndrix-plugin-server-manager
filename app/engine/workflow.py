@@ -102,7 +102,8 @@ def transitions(catalog: Catalog, workflow: Mapping[str, Any], *, state: str, ac
         evidence = instance.get("evidence") or {}
         for name in requires.get("evidence") or ():
             if not evidence.get(str(name)):
-                reasons.append({"code": "EVIDENCE_REQUIRED", "message": f"The evidence '{name}' is missing."})
+                reasons.append({"code": "EVIDENCE_REQUIRED", "message": f"The evidence '{name}' is missing.",
+                                "evidence": str(name)})
         for event in requires.get("events") or ():
             if is_gap(event_instant(instance.get("events") or {}, str(event))):
                 reasons.append({"code": "EVENT_REQUIRED", "message": f"The event '{event}' has no confirmed date."})

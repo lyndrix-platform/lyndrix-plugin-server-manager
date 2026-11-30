@@ -885,6 +885,7 @@ class Engine:
                                              "groups": [{"id": "fields", "fields": names}]}]}
         run = _Run(self, request)
         run.resolve_product()
+        run.resolve_operation()     # layout conditions may depend on the operation
         run.normalize()
         run.build_runner()
         run.values = dict(run.values)
