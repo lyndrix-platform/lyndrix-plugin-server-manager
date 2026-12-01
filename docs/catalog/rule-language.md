@@ -285,7 +285,7 @@ A rule is an item of `rules` or of `products.rules`. Keys:
 | `on_fail` | `{outcome, severity, effect, approval}` | What a violated assertion means. `outcome: requires_approval` — also reached through `kind: exception` — must name `approval` (an approval type), on the rule and on each step that declares it (`MISSING_KEY` at load time; `APPROVAL_TYPE_MISSING` if one slips through at run time). |
 | `message` | text | Message of a failure (see [Messages](#messages)). Default `<title> is not satisfied.` |
 | `code` | text | Code of the result; default `RULE_FAILED` for a failure. |
-| `paths` | list of text | Input paths the result refers to (`input.ram`). For `for_each` over a `$` reference, the element's own path (`input.disks[1]`) is added. |
+| `paths` | list of text | Input paths the result refers to (`input.ram`). For `for_each` over a `$` reference, the element's own path (`input.disks[1]`) is added. `paths` also say what the rule is a requirement **on**: a client shows the message at these fields, and when the [choices](api.md#choices) of a field are judged, a failing rule that declares `paths` makes a choice unavailable only if the paths name that field. Example: the demo rule `vs-gold-needs-redundancy` reads `service_class`, `options` and `cluster` but declares `paths: [input.options, input.cluster]` — Gold stays selectable, and the missing redundancy is reported where it is chosen. A rule without `paths` counts against the choices of every field it reads. |
 | `suggest` | list of `{set, value, message}` | A proposed fix: set the path to the value (an expression). A suggestion whose value is unavailable is dropped. |
 | `expose` | list of `let` names | Copied into the result as `details`. |
 | `scope` | `resource` \| `server` \| `node` \| `socket` \| `group` \| `selection` \| `order` | What the rule judges. It is reported in the result and changes nothing else. |
@@ -724,11 +724,18 @@ a code of its own) or the rule's `code`.
 | `derivation:<id>`, `derivation:<name>:conflict`, `item:<key>`, `item:<key>:conflict`, `confirmation:<id>` | derivation | `DERIVATION_UNDETERMINED`, `DERIVATION_CONFLICT` (unresolved), `ITEM_QUANTITY`, `CONFIRMATION_REQUIRED` (needs_input) |
 | `options`, `options:type`, `option:<id>`, `option:<id>:available`, `option:<id>:requires:<x>`, `:excludes:<x>`, `:coupled:<x>`, `:replaces:<x>`, `option_group:<id>` | option | `OPTIONS` (passed), `UNKNOWN_OPTION`, `OPTION_NOT_OFFERED`, `OPTION_UNAVAILABLE`, `FIELD_TYPE` (id `options:type`: the `options` input is not a list of ids), `OPTION_REQUIRES`, `OPTION_EXCLUDES`, `OPTION_COUPLED`, `OPTION_REPLACES`, `OPTION_GROUP_EXCLUSIVE` (failed), `OPTION_UNDETERMINED`, `OPTION_GROUP_REQUIRED` (needs_input) |
 | `operation:<id>:required:<path>` | operation | `REQUIRED` (needs_input) |
-| `availability:<owner>:<purpose>:<window>` | window | `WITHIN_WINDOW` (passed), `OUTSIDE_WINDOW` (failed), `WINDOW_UNDETERMINED`, `EVALUATION_DATE_MISSING` (unresolved) |
-| `operation:<id>:approval:<type>` | operation | `OPERATION_APPROVAL` (requires_approval) |
+| `availability:<owner>:<purpose>:<window>` | window | `WITHIN_WINDOW` (passed), `OUTSIDE_WINDOW` (failed; the message names the window and its period, the check carries `window`: [Units and time](units-and-time.md#windows)), `WINDOW_UNDETERMINED`, `EVALUATION_DATE_MISSING` (unresolved) |
+| `operation:<id>:approval:<type>` | operation | `OPERATION_APPROVAL` (requires_approval; the message names the approval type by its `label`: "This operation needs the approval 'Acknowledgement of data deletion'.") |
 | `<rule id>`, `<rule id>[<index>]` | rule | the rule's `code`, `RULE_FAILED`, `APPLICABILITY_UNDETERMINED`, `INPUT_REQUIRED`, `UNRESOLVED_BASIS` |
 
 Keys of one check (an object in `checks`): `id`, `source`, `outcome`, `severity`, `effect`, `code`,
 `message`, `paths`, `scope`; and where they apply: `missing` (`[{path, reason[, note]}]`),
 `approval` (`{type, subject, fingerprint, status, ...}`), `suggestions`, `details`, `rule_id` and
-`index` (for_each), `exception` (a domain exception id).
+`index` (for_each), `exception` (a domain exception id), `window` (`{id, from, until, until_inclusive}`
+on a failed availability check).
+
+Messages the engine generates speak in the catalog's words: the option checks `OPTION_REQUIRES`,
+`OPTION_EXCLUDES`, `OPTION_COUPLED` and `OPTION_REPLACES` name the other option by its `label`
+("Security hardening can only be selected together with 'Managed patching'."; the suggestion reads "Add
+'Managed patching'." and keeps the id in `add`), and `OPERATION_APPROVAL` names the approval type by its
+label. Ids are used only where an item has no label.

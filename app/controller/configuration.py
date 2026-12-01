@@ -325,7 +325,7 @@ class ConfigurationMixin:
             **status,
             "products": engine.describe_products(),
             "environments": environments,
-            "statuses": plain("statuses", ("color", "terminal")),
+            "statuses": plain("statuses", ("color", "terminal", "initial")),
             "operations": plain("operations", ("from_states",)),
             "views": [self._view_layout(v, actor) for v in catalog.section("views").values()],
             "exports": exports,

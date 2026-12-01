@@ -21,7 +21,7 @@ tests:
          expect: {allowed: true, state: ordered, actions: [emit_event, export]}}
       - {at: 2026-06-04, expect: {deadlines: {delivery: running}}}
       - {at: 2026-06-19, expect: {deadlines: {delivery: overdue}}}
-      - {transition: go-live, roles: [order-desk], at: 2026-06-09, expect: {allowed: true, state: active}}
+      - {transition: go-live, roles: [order-desk], at: 2026-06-22, expect: {allowed: true, state: active}}
 
   - id: incomplete-configuration-cannot-be-submitted
     kind: workflow

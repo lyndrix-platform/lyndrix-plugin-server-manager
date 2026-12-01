@@ -6,7 +6,7 @@ response, and its errors, and describes the central documents: the evaluation re
 form, choices and catalog releases.
 
 Responses shown here were produced by calling the router against the demo catalog (with the test
-client of the web framework, an in-memory database and a frozen clock of `2031-06-02T10:00:00`);
+client of the web framework, an in-memory database and a frozen clock of `2026-06-01T10:00:00`);
 long documents are excerpts.
 
 ## Contents
@@ -88,13 +88,21 @@ Other `409` bodies have no `code`:
 {"detail": {"message": "'reserve' is not possible.",
             "reasons": [{"code": "NOT_ORDERABLE", "message": "The configuration is not orderable.",
                          "blockers": ["field:ram:domain"]},
-                        {"code": "APPROVAL_PENDING", "message": "Open approvals: oversize-approval (none)"}]}}
+                        {"code": "APPROVAL_PENDING", "message": "Open approvals: Capacity approval for oversize memory (not decided)"}]}}
 {"detail": {"message": "'nope' is not available in the state 'review'.",
             "reasons": [{"code": "TRANSITION_NOT_AVAILABLE", "message": "Not available in this state."}]}}
+{"detail": {"message": "'order' is not possible.",
+            "reasons": [{"code": "EVIDENCE_REQUIRED", "message": "The evidence 'budget-release' is missing.",
+                         "evidence": "budget-release"}]}}
 {"detail": {"message": "The current configuration does not need this approval.",
             "reasons": [{"code": "APPROVAL_NOT_REQUIRED", "message": "No such open approval."}]}}
 {"detail": "'h1' is managed by 'iac-orchestrator' and is read-only"}
 ```
+
+`APPROVAL_PENDING` names each open approval by the label of its approval type (the type id when it has
+no label) and its status in words: `not decided` (`none`), `outdated by a change` (`stale`), `expired`,
+`rejected`, `revoked`. `TRANSITION_NOT_AVAILABLE` is also the answer for a transition that exists in the
+current state but belongs to another operation (verified: `apply-change` in `review` during a `create`).
 
 A refusal with several reasons is `409`; with only `ROLE_REQUIRED` (or `SELF_APPROVAL`) it is `403`:
 `{"detail": {"message": "You cannot record this decision.", "reasons": [{"code": "ROLE_REQUIRED",
@@ -106,7 +114,7 @@ A refusal with several reasons is `409`; with only `ROLE_REQUIRED` (or `SELF_APP
 {"detail": {"message": "The catalog was not stored.", "valid": false,
             "diagnostics": [{"code": "UNKNOWN_KEY", "severity": "error",
                              "message": "unknown key 'asert' (known keys: applies_to, …)",
-                             "file": "rules.yml", "path": "derivations[6].asert", "line": 67}]}}
+                             "file": "rules.yml", "path": "derivations[6].asert", "line": 100}]}}
 ```
 
 Known gap: the `configurator/*` routes that take a `server_id` do not check the database first; while
@@ -248,7 +256,7 @@ These routes read only: a draft does not exist until it is saved.
 | Key | Type | Meaning |
 |---|---|---|
 | `product` | text ≤ 96 | The product id. |
-| `operation` | text ≤ 96 | The operation id. |
+| `operation` | text ≤ 96 | The operation id. Omitted with a `server_id`: the stored operation of the server — or, once that operation is finished, the first operation its lifecycle state allows ([below](#saving-a-configuration)). Omitted without one: the first operation that may start from the state `none`. |
 | `values` | mapping | The user's input. With a `server_id`, a given `values` **replaces** the stored configuration for this call; omitted, the stored one is used. |
 | `confirmations` | list of text, ≤ 100 | Acknowledged derivation ids. |
 | `server_id` | integer | Start from a stored configuration (its lifecycle, baseline, events, approvals). `404` if unknown. |
@@ -302,8 +310,11 @@ exports. Details name fields and ids, never field values.
 3. Fields with `bind` feed inventory columns: `name`, `hostname`, `environment_id`, `server_type`,
    `status` (only if it is one of the catalog's statuses), `notes`, `tags` (a list), `os_type`,
    `os_family_id`, `os_version_id`, `service_class_id`. A record needs a name: without a valid value
-   in the `name`-bound field the answer is `400`. A new record's `status` is the first catalog status;
-   its `server_type` the product's `attrs.server_type` or `server`.
+   in the `name`-bound field the answer is `400`. A new record's `status` is, for a product with a
+   workflow, the catalog status marked `initial: true` (`planned` in the demo catalog) — a request is
+   not in operation before its workflow says so — and otherwise the first catalog status
+   ([Catalog format](catalog-format.md#statuses)); its `server_type` is the product's
+   `attrs.server_type` or `server`.
 4. `config` and `hardware_profile` receive the evaluated `values`; `catalog_version`, `catalog_hash` and
    the `evaluation` summary are stored with the record.
 5. If the product has a workflow, a new record starts in its `initial` state. A `PUT` for an operation
@@ -311,6 +322,15 @@ exports. Details name fields and ids, never field values.
    operation) while the workflow is not in its `initial` state restarts the workflow in `initial` and
    clears locks and evidence — and is allowed even in an `editable: false` state. Otherwise locks are
    enforced (`LOCKED_FIELDS`) and `editable: false` states refuse the save (`NOT_EDITABLE`).
+   **Which operation a call without `operation` means:** the one stored with the server
+   (`lifecycle.operation`), as long as it still has a step to take — a transition that leaves the
+   current state and belongs to it (no `operations`, or `operations` naming it) — or the workflow is in
+   its `initial` state. Once the stored operation is finished (a new server that went live, an applied
+   change, a withdrawn decommissioning), the call means the first operation the server's lifecycle
+   state allows. Verified: after `go-live` (workflow state `active`, no transition left for `create`)
+   `POST /configurator/form {"server_id": 1}` answered `operation: change`, with `create` unavailable
+   and `change` and `decommission` available in `operations`. This applies to every route that takes a
+   `server_id` (form, evaluate, choices, the workflow view, saves).
 6. `PUT` replaces the stored `values` with the ones given: send the whole configuration, not a patch.
    Only fields that are part of the configuration feed their `bind` column; a column whose field is
    absent keeps its value. When a call names no `values` (a `server_id` without `values`), the stored
@@ -322,17 +342,18 @@ Verified response of a first save (excerpts):
 ```json
 {"server": {"id": 1, "name": "p-web-01", "environment_id": "nimbus:prod", "server_type": "server",
             "product_id": "virtual-server", "service_class_id": "silver", "os_family_id": "tux",
-            "status": "active", "revision": 1, "workflow_state": "draft",
+            "status": "planned", "revision": 1, "workflow_state": "draft",
             "lifecycle": {"operation": "create", "confirmations": []},
-            "evaluation": {"at": "2031-06-02T10:00:00", "orderable": true, "completeness": "complete",
-                           "fingerprint": "0225ee9f903c74a7bebe7d1151b142a1", "variant": "vs-standard",
-                           "blockers": 0, "summary": {"not_applicable": 5, "passed": 16}, "approvals": [],
-                           "shared_keys": [], "price": {"completeness": "partial", "currency": "NBC", "totals": [...]}},
+            "evaluation": {"at": "2026-06-01T10:00:00", "orderable": true, "completeness": "complete",
+                           "fingerprint": "3273c67896b9dd634d7fc5fd037eaca1", "variant": "vs-standard",
+                           "blockers": 0, "summary": {"not_applicable": 7, "passed": 16}, "approvals": [],
+                           "shared_keys": [], "price": {"completeness": "complete", "currency": "NBC", "totals": [...]}},
             "…": "…"},
  "evaluation": { … the evaluation result … }}
 ```
 
-Here `environment_id`, `service_class_id` and `os_family_id` came from the `bind` of three fields.
+Here `environment_id`, `service_class_id` and `os_family_id` came from the `bind` of three fields, and
+`status: planned` is the catalog's `initial` status.
 
 ## Optimistic locking
 
@@ -371,35 +392,55 @@ STALE_REVISION (current_revision 1)`; `PUT` with `expected_revision: 5` → the 
 | `completeness` | `complete` \| `incomplete` \| `unresolved` \| `error` | [Definition](rule-language.md#orderability). |
 | `orderable` | boolean | Complete, no blockers, something passed. |
 | `blockers` | list of check ids | The checks that stop the operation. |
-| `summary` | object | Count of checks per outcome (`{"not_applicable": 5, "passed": 16}`). |
+| `summary` | object | Count of checks per outcome (`{"not_applicable": 7, "passed": 16}`). |
 | `values` | object | The normalised values: typed, defaults applied, computed fields filled in, **missing keys omitted**, unavailable values as `{"$state": …}`, quantities as `{value, unit}`, non-integral decimals as strings. `values.options` is the user's *selection*. Fields of classifications the caller may not read are removed ([Classification](#classification)). |
 | `defaults_applied` | list of paths | Fields that received their default. |
 | `field_states` | object | Per field path (`name`, `disks[0].size`): `{visible, editable, required[, cleared]}`, as evaluated for these values. |
-| `checks` | list | Every check ([keys](rule-language.md#codes-of-the-evaluation)): `id, source, outcome, severity, effect, code, message, paths, scope` and where applicable `missing, approval, suggestions, details, rule_id, index`. |
+| `checks` | list | Every check ([keys](rule-language.md#codes-of-the-evaluation)): `id, source, outcome, severity, effect, code, message, paths, scope` and where applicable `missing, approval, suggestions, details, rule_id, index, window`. |
 | `errors` | list | Technical errors `{source, code, message, path}` — separate from the checks. |
 | `needs_input` | list | What the user still has to provide: `{path, reason, checks: [ids]}`, sorted by path. |
 | `approvals` | list | Approvals the configuration needs: `{type, subject, check, fingerprint, status, label, decision, roles, evidence, approval_id, valid_until, message}`; `status` is `none`, `granted`, `expired`, `stale`, `rejected` or `recheck`. |
 | `derived` | object | `{values, options, changes, confirmations}`: derived values by name; `options` `{selected, effective, added, removed}`; `changes` (what a derivation changed: `{kind: value\|option_added\|option_removed\|option_replaced\|cleared, …, relevance}`); `confirmations` `[{id, message, required, confirmed}]`. |
 | `items` | list | Order positions: `{key, sku, label, quantity, unit, scope, derivation, status, attrs, relevance[, share_key]}`; `status` is `new`, `existing` or `unknown`. |
 | `price` | object or `null` | [The price estimate](catalog-format.md#price_lists); `null` when no product was resolved (or the caller asked for no price). |
-| `objects` | object | The product's objects by role (`{service_level: [{id, type, label, …data}]}`). |
+| `objects` | object | The product's objects by role (`{service_level: [{id, type, label, …data}]}`); an object assigned on a condition is present only while the condition holds (the demo catalog delivers the one service level of the chosen class). |
 | `outputs` | list | Export ids the operation declares (`operations.exports`). |
 | `target_state` | text or `null` | The lifecycle state the operation leads to (`operations.to_state`). |
 
 Verified excerpt (the demo catalog, a silver virtual server):
 
 ```json
-{"catalog": {"id": "nimbus-demo", "version": "2031.1", "hash": "…", "schema_version": 3, "mode": "demo"},
- "revision": "0225ee9f903c74a7bebe7d1151b142a1",
+{"catalog": {"id": "nimbus-demo", "version": "2026.2", "hash": "…", "schema_version": 3, "mode": "demo"},
+ "revision": "3273c67896b9dd634d7fc5fd037eaca1",
  "product": "virtual-server", "variant": "vs-standard", "operation": "create",
- "context": {"evaluation_date": "2031-06-02T10:00:00", "lifecycle_state": "none", "actor": "alice"},
+ "context": {"evaluation_date": "2026-06-01T10:00:00", "lifecycle_state": "none", "actor": "alice"},
  "completeness": "complete", "orderable": true, "blockers": [],
- "summary": {"not_applicable": 5, "passed": 16},
+ "summary": {"not_applicable": 7, "passed": 16},
  "defaults_applied": ["encrypted"],
- "derived": {"options": {"selected": [], "effective": ["monitoring"], "added": [], "removed": []}, …},
+ "derived": {"options": {"selected": [], "effective": ["monitoring"], "added": ["monitoring"], "removed": []},
+             "changes": [{"kind": "option_added", "option": "monitoring", "derivation": "derive-class-monitoring",
+                          "relevance": ["service"]}, …], …},
  "items": [{"key": "compute", "sku": "NB-CPU", "label": "vCPU", "quantity": 4, "unit": "vcpu",
-            "scope": "instance", "derivation": "derive-compute-items", "status": "new", "attrs": {}, "relevance": []}, …]}
+            "scope": "instance", "derivation": "derive-compute-items", "status": "new", "attrs": {}, "relevance": []}, …],
+ "objects": {"service_level": [{"id": "sl-silver", "type": "service-level", "label": "Silver service level",
+                                "monitored": true, "commitment": false, "availability_target": "99.5", …}]},
+ "outputs": ["order-sheet", "configuration-document"], "target_state": "ordered"}
 ```
+
+A check about a closed availability window (`OUTSIDE_WINDOW`) says when the window is open and carries
+the period as data, so a client can show it without parsing the text. Verified (Bronze variant, evaluated
+for 2027-07-01 with the engine):
+
+```json
+{"id": "availability:variant:new_order:sales-bronze", "source": "window", "outcome": "failed",
+ "severity": "error", "effect": "block", "code": "OUTSIDE_WINDOW",
+ "message": "Not available for 'new_order' on 2027-07-01: window 'sales-bronze' (Bronze phase-out) — it ran from 2025-01-01 until 2027-07-01 (end exclusive).",
+ "paths": [], "scope": "order",
+ "window": {"id": "sales-bronze", "from": "2025-01-01", "until": "2027-07-01", "until_inclusive": false}}
+```
+
+`window.from` / `window.until` are `null` for an open bound and for a bound that cannot be resolved (an
+event without a confirmed date).
 
 An evaluation never answers `4xx` because of the content of the configuration: bad input is a result
 (`failed` checks), not an error. A client reads `orderable` and `blockers`, shows `checks` by `paths`,
@@ -414,7 +455,7 @@ the current values. A client that renders this document contains no product logi
 | Key | Content |
 |---|---|
 | `form` | The form id (`auto` when the catalog has none for this product). |
-| `product`, `operation` | As requested. |
+| `product`, `operation` | As requested; without an `operation` in the request, the one the service chose ([Saving a configuration](#saving-a-configuration)). |
 | `steps` | `[{id, label, help, icon, visible, groups: [{id, label, help, icon, columns, visible, fields: [field]}]}]` |
 | `confirmations` | The form's confirmations whose condition holds, followed by the derivations' required confirmations: `[{id, message, required[, confirmed]}]`. |
 | `result_sections` | Which sections of the result to show (`form.result.sections`, default `checks, derived, items, price, approvals`). |
@@ -442,7 +483,7 @@ A **field** entry (verified):
 | `id`, `path` | Field name and its path in the input (`disks[].size` for a list entry's field). |
 | `type`, `label`, `help`, `widget`, `span`, `unit`, `icon`, `placeholder`, `presets`, `classification` | From the field and the form entry; the form entry wins. `widget` falls back to the [type's default](catalog-format.md#widgets). |
 | `visible`, `editable`, `required` | Evaluated now (field state combined with the form entry's `visible` / `editable`). Computed fields are never editable. |
-| `messages` | The open checks (not `passed`, not `not_applicable`) that concern this path: `{id, outcome, severity, effect, code, message}`. |
+| `messages` | The open checks (not `passed`, not `not_applicable`) that concern this path: `{id, outcome, severity, effect, code, message}`. A rule or derivation that only waits for input (`needs_input`) is attached to a field only if that field is among its missing inputs **and** has no `REQUIRED` message of its own: an empty required field says so once, not once per rule that reads it. The evaluation's `checks` and `needs_input` still list every open point. |
 | `value`, `defaulted` | The current normalised value and whether it came from a default (top-level fields only). |
 | `domain` | `{values, intervals, exceptions, unit}` with evaluated bounds. **Ranges stay ranges** — an interval is never expanded to a list. |
 | `min_items`, `max_items`, `min_length`, `max_length` | If declared. |
@@ -460,30 +501,35 @@ trial evaluation of the current input, and the verdict says whether it can be ch
 
 ```json
 {"field": "service_class",
- "catalog": {"id": "nimbus-demo", "version": "2031.1", "hash": "…", "schema_version": 3, "mode": "demo"},
+ "catalog": {"id": "nimbus-demo", "version": "2026.2", "hash": "…", "schema_version": 3, "mode": "demo"},
  "choices": [
-   {"id": "bronze", "label": "Bronze", "description": "Best effort, business hours", "available": false,
-    "reasons": [{"code": "INCOMPATIBLE_COMBINATION", "message": "Reef Container OS is not offered in the Bronze class.",
-                 "check": "compatibility:reef-needs-gold-or-silver", "suggestions": []}],
+   {"id": "bronze", "label": "Bronze", "icon": "looks_3",
+    "description": "Best effort, business hours. No services included; no HA pair, no Reef.", "available": false,
+    "reasons": [{"code": "INCOMPATIBLE_COMBINATION",
+                 "message": "Reef Container OS needs platform monitoring and is offered from Silver upwards.",
+                 "check": "compatibility:reef-needs-monitoring", "suggestions": []}],
     "approval_required": false, "undetermined": []},
-   {"id": "silver", "label": "Silver", "description": "Monitored, extended hours", "available": true,
+   {"id": "silver", "label": "Silver", "icon": "looks_two",
+    "description": "Extended hours, availability target. Includes monitoring.", "available": true,
     "reasons": [], "approval_required": false, "undetermined": []},
-   {"id": "gold", "label": "Gold", "description": "Monitored, around the clock", "available": false,
-    "reasons": [{"code": "BACKUP_REQUIRED", "message": "The Gold class requires a backup option.",
-                 "check": "vs-gold-needs-backup", "suggestions": []}],
-    "approval_required": false, "undetermined": []}]}
+   {"id": "gold", "label": "Gold", "icon": "looks_one",
+    "description": "24x7 with a committed availability. Includes monitoring, managed patching and (virtual) the basic backup; needs redundancy.",
+    "available": true, "reasons": [], "approval_required": false, "undetermined": ["input.environment"]}]}
 ```
 
 (Request: `{"product": "virtual-server", "operation": "create", "values": {"os_family": "reef"}}`.)
+Gold stays available although the rule `vs-gold-needs-redundancy` fails for this input: the rule
+declares `paths: [input.options, input.cluster]`, so it is a requirement on those fields, not on the
+service class (see the rules below the table).
 
 | Key | Meaning |
 |---|---|
-| `available` | No blocking `failed` check results from choosing it. |
-| `reasons` | `[{code, message, check, suggestions}]` — the blocking failed checks of the field and of the rules that concern it. |
+| `available` | No blocking `failed` check that counts against this choice (rules below) results from choosing it. |
+| `reasons` | `[{code, message, check, suggestions}]` — the blocking failed checks that count against the choice. |
 | `approval_required` | Choosing it needs an approval and nothing else stops it. Such a choice is `available: true`. |
 | `undetermined` | Other input paths whose absence keeps the verdict open; `"*"` means the candidate itself is only conditionally selectable (a `source.where` that cannot be decided yet). |
 | `included` | (options) The option is part of the product anyway. |
-| `icon`, `color`, `group`, `group_label`, `data` | (candidates of a `ref` field) taken from the target where it has them: an environment's `icon`, `color`, `group`, `group_label`; an object's `data`, or another item's `attrs`. Verified: the environments of the demo catalog arrive with `icon: verified, color: red, group: campus, group_label: "Campus data centre"`, a storage tier with its `data`. |
+| `icon`, `color`, `group`, `group_label`, `data` | An enum or dimension value carries its `description`, `icon` and `color` where declared. Candidates of a `ref` field take them from the target where it has them: an environment's `icon`, `color`, `group`, `group_label`; an object's `data`, or another item's `attrs`. Verified: the environments of the demo catalog arrive with `icon: verified, color: red, group: campus, group_label: "Campus data centre"`, a storage tier with its `data`. |
 | `domain` | At the top level, for a field with a `domain`: `{values, intervals, exceptions, unit}`. |
 | `truncated`, `message` | More candidates than `limits.max_choices` (default 200): no verdicts; "use search or enter a value". |
 
@@ -491,6 +537,21 @@ Candidates: an `enum`'s values, a `ref`'s targets, `true`/`false` for a boolean,
 list, the product's options for `field_id: options`, otherwise the field's `presets` or `domain.values`.
 For a field with no candidates (`disks`, a free integer without presets) `choices` is `[]`. For a list or
 set field the trial adds the candidate to the current selection.
+
+Which failed checks count against a choice:
+
+1. Engine checks (field, option, compatibility, variant, …) count when their `paths` name the field.
+2. Only the **rules** that read the field (in an expression or in `paths`) or a derived value are run in
+   the trial. Such a rule, when it fails, counts if it declares no `paths`, or if its `paths` name the
+   field. A rule that declares `paths` states what it is a requirement on; a field it merely reads
+   stays free.
+3. For a multi-select field (`options`, a `list` or a `set`) a check that fails **both with and without
+   the candidate** is not a reason against it: a member of a selection is judged by what it adds.
+   Verified: with `service_class: gold` and no option selected, `choices/options` reports all six
+   options of the virtual server as available although `vs-gold-needs-redundancy` fails in every trial;
+   with `service_class: bronze` and `backup-basic` selected it reports `ha-pair` unavailable
+   (`OPTION_UNAVAILABLE`), `patch-service` (`OPTION_REQUIRES`: "Managed patching requires the option
+   'Monitoring'."), `hardening` (`OPTION_COUPLED`) and `backup-extended` (`OPTION_EXCLUDES`, …).
 
 ## Workflow, approvals, evidence
 
@@ -503,8 +564,9 @@ state of the order process:
 | `workflow` | The workflow id, or `null` when the product has none (then `state` is `null` and `transitions`, `deadlines` are empty). |
 | `state` | `{id, label, entered_at, expires_at, editable, final, expired_from}` — the current state with declared expiries applied (`expired_from` lists the states left by expiry). |
 | `states` | `[{id, label}]` — every state of the workflow. |
-| `transitions` | Every transition that leaves the current state: `{id, label, to, allowed, reasons, confirm, recheck}`. `reasons` is `[{code, message[, blockers]}]` with the codes `ROLE_REQUIRED`, `NOT_ORDERABLE`, `EVALUATION_INCOMPLETE`, `APPROVAL_PENDING`, `EVIDENCE_REQUIRED`, `EVENT_REQUIRED`, `CONDITION_NOT_MET`, … |
-| `deadlines` | `[{id, label, starts_on, status, started_at, due_at, …}]` ([Units and time](units-and-time.md#deadlines)). |
+| `evidence_names` | `[{name, label}]` — the evidence the transitions of the current operation ask for (`requires.evidence`), each once, with the label of the approval type of the same name (else the name). Lets a client offer the names instead of a free text. |
+| `transitions` | Every transition that leaves the current state **and belongs to the current operation** (a transition with `operations` is listed only for those operations): `{id, label, to, allowed, reasons, confirm, recheck}`. `reasons` is `[{code, message[, blockers]}]` with the codes `ROLE_REQUIRED`, `NOT_ORDERABLE`, `EVALUATION_INCOMPLETE`, `APPROVAL_PENDING`, `EVIDENCE_REQUIRED`, `EVENT_REQUIRED`, `CONDITION_NOT_MET`, … |
+| `deadlines` | `[{id, label, starts_on, status, started_at, due_at, …}]`; a deadline settled by its `ends_on` event has `status: met` or `missed` and `ended_at` ([Units and time](units-and-time.md#deadlines)). |
 | `approvals` | The evaluation's approvals plus `can_decide` (would this caller be allowed to record a decision) and `evidence_required`. |
 | `evidence` | `{name: {reference, recorded_by, recorded_at}}` |
 | `events` | `{event: {at, confirmed}}` |
@@ -512,10 +574,16 @@ state of the order process:
 | `roles` | The catalog roles of the caller. |
 | `locked` | The field paths locked by earlier transitions. |
 
-Verified: for a configuration in `draft` the caller (a requester) saw
+Verified: for a new configuration in `draft` the caller (a requester) saw
 `transitions: [{id: submit, allowed: true, …}, {id: cancel, allowed: true, …}]`, `state.id: draft`,
-`deadlines: [{id: delivery, status: not_started, reason: "event 'order_confirmed' has not happened"}]`
-and `roles: ["requester"]`.
+`deadlines: [{id: delivery, status: not_started, reason: "event 'order_confirmed' has not happened"},
+{id: data-deletion, status: not_started, reason: "event 'decommission_confirmed' has not happened"}]`,
+`evidence_names: [{name: budget-release, label: "Budget release by the cost centre owner"}]` and
+`roles: ["requester"]`. After `order` the only transition was `go-live` and the delivery deadline was
+`{status: running, started_at: "2026-06-01T10:00:00", due_at: "2026-06-15"}`; after `go-live` a week
+later it was `{status: met, ended_at: "2026-06-08T09:00:00", …}`, `transitions` was empty (the `create`
+path is finished) and `evidence_names` was `[]` (the view is then built for the next operation,
+`change`).
 
 **Transitions.** `POST …/transitions/{id}` performs a transition: the configuration is evaluated again,
 the roles and requirements are checked, the state is written conditionally, `record_events` are stored,
@@ -523,8 +591,8 @@ the roles and requirements are checked, the state is written conditionally, `rec
 catalog status, and the transition's `actions` run. The answer is `{server, transition, state, outputs}`;
 `outputs` has one entry per action (`{type: emit_event, name, ok}`, `{type: export, ok, export, format,
 filename, content}`, `{type: notify, ok}`). A failing action is reported with `ok: false`; it never undoes
-the transition. A transition that does not leave the current state is `409` with
-`TRANSITION_NOT_AVAILABLE`; one that is not allowed `409` with its `reasons` (`403` when the only
+the transition. A transition that does not leave the current state, or that does not belong to the
+configuration's operation, is `409` with `TRANSITION_NOT_AVAILABLE`; one that is not allowed `409` with its `reasons` (`403` when the only
 reason is `ROLE_REQUIRED`).
 
 **Approvals.** `POST …/approvals` records a decision for an approval the *current* configuration needs
@@ -604,10 +672,10 @@ configurations. **Nothing is stored or activated.** The body is the same as for 
 `directory` for a directory inside the plugin root; `run_tests` default `true`).
 
 ```json
-{"valid": true, "catalog": {"id": "nimbus-demo", "version": "2031.1", "hash": "…", "schema_version": 3, "mode": "demo"},
- "diagnostics": [{"code": "UNRESOLVED_CONFLICT", "severity": "warning", "message": "2 contradicting candidates and no resolution — …", "file": "base.yml", "path": "parameters[3]", "line": 64}],
- "tests": {"ok": true, "total": 79, "passed": 78, "failed": 1, "results": […], "catalog": {…}},
- "impact": {"checked": 0, "changed": []}}
+{"valid": true, "catalog": {"id": "nimbus-demo", "version": "2026.2", "hash": "…", "schema_version": 3, "mode": "demo"},
+ "diagnostics": [{"code": "UNRESOLVED_CONFLICT", "severity": "warning", "message": "2 contradicting candidates and no resolution — …", "file": "base.yml", "path": "parameters[3]", "line": 75}],
+ "tests": {"ok": true, "total": 117, "passed": 117, "failed": 0, "results": […], "catalog": {…}},
+ "impact": {"checked": 2, "changed": []}}
 ```
 
 | Key | Content |
@@ -654,5 +722,5 @@ topics of core API 1.13 (`maintenance:windows_published`, `maintenance:override_
 Verified order of events for the demo workflow (create, update, submit, reserve, order, go-live,
 reload): `server_created`, `hardware_changed` (created) · `server_updated`, `hardware_changed`
 (updated) · submit and reserve emit nothing · order: `workflow_event` (`order_placed`),
-`export_created` (`order-sheet`), `status_changed` (active → ordered) · go-live: `workflow_notification`,
+`export_created` (`order-sheet`), `status_changed` (planned → ordered) · go-live: `workflow_notification`,
 `status_changed` (ordered → active) · reload: `catalog_changed` (cluster-bridged, `action: reload`).

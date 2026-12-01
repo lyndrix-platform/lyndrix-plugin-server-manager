@@ -23,7 +23,7 @@ one evaluation engine  (app/engine, no dependency on the Lyndrix core)
         ├─ approvals
         └─ prices
         ▼
-REST API · React UI · NiceGUI · ingest · CLI · YAML test runner
+REST API · React UI · ingest · CLI · YAML test runner
 ```
 
 Design decisions:

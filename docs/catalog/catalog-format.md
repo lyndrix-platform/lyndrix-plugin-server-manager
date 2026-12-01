@@ -46,7 +46,7 @@ schema_version: 3
 
 catalog:
   id: nimbus-demo
-  version: "2031.1"
+  version: "2026.2"
   label: Nimbus demo catalog
   mode: demo
 
@@ -64,7 +64,7 @@ limits:
   max_choices: 100
 ```
 
-(Excerpt of [`examples/catalog.yml`](../../examples/catalog.yml); the file registers 12 files.)
+(Excerpt of [`examples/catalog.yml`](../../examples/catalog.yml); the file registers 13 files.)
 
 | Key | Type | Required | Meaning |
 |---|---|---|---|
@@ -276,12 +276,16 @@ A period in which something is allowed, sold, priced or supported. See
 | `until_inclusive` | boolean | no | Default `false`: `until` is the first instant that is *outside* the window. |
 
 A *bound* is `null`, a date or datetime, or `{event: <event id>, offset: {amount, unit, calendar}}` (the
-offset is optional; `amount` and `unit` are required inside it).
+offset is optional; `amount` and `unit` are required inside it). The common key `label` is shown to the
+user: the message of a closed window names it next to the id
+([Units and time](units-and-time.md#windows)).
 
 ```yaml
 windows:
-  - {id: sales-gen2, purpose: new_order, from: 2031-01-01, until: 2032-01-01}   # until is exclusive
-  - {id: sales-atlas, purpose: new_order, from: 2031-03-01, until: null}        # open end
+  - {id: sales-gen2, label: Generation 2 sales, purpose: new_order, from: 2025-01-01, until: null}   # open end
+  - {id: sales-bronze, label: Bronze phase-out, purpose: new_order, from: 2025-01-01, until: 2027-07-01}   # until is exclusive
+  - {id: prices-2025, purpose: price, from: 2025-01-01, until: 2026-01-01}
+  - {id: prices-2026, purpose: price, from: 2026-01-01, until: null}             # follows without a gap
   - id: introductory-period                                                      # relative to an event
     purpose: price
     from: {event: provisioning_completed}
@@ -289,6 +293,10 @@ windows:
 ```
 
 Two fixed bounds with `from` after `until` are `INVALID_WINDOW`.
+
+The windows of the demo catalog's current products are open-ended, so the catalog can be ordered from on
+any day; `sales-bronze` is the one that runs out (new orders up to and including 30 June 2027) and is
+attached to the variant `vs-basic` only.
 
 ### dimensions
 
@@ -303,8 +311,10 @@ dimensions:
   - id: service-class
     label: Service class
     values:
-      - {id: bronze, label: Bronze, description: "Best effort, business hours"}
-      - {id: gold, label: Gold}
+      - {id: bronze, label: Bronze, icon: looks_3,
+         description: "Best effort, business hours. No services included; no HA pair, no Reef."}
+      - {id: silver, label: Silver, icon: looks_two,
+         description: "Extended hours, availability target. Includes monitoring."}
 ```
 
 ### Fields
@@ -554,9 +564,21 @@ objects:
      data: {replication: mirrored, encryption_at_rest: true, protocols: [block, file], iops_limit: 5000, iops_committed: 500}}
 ```
 
-Use: a product assigns objects by role (`objects: {service_level: [sl-bronze, sl-gold]}`), and the
-result carries them under `objects` (verified: `objects.service_level` is the list of both objects as
-`{id, type, label, ...data}`). An expression reads one with
+Use: a product assigns objects by role, and the result carries them under `objects` as
+`{id, type, label, ...data}`. An entry is an object id (always assigned) or `{id, when}` (assigned only
+while the condition holds; see [products](#products)):
+
+```yaml
+objects:
+  service_level:
+    - {id: sl-bronze, when: {eq: [$input.service_class, bronze]}}
+    - {id: sl-silver, when: {eq: [$input.service_class, silver]}}
+    - {id: sl-gold, when: {eq: [$input.service_class, gold]}}
+```
+
+Verified with the Nimbus virtual server: `objects.service_level` holds exactly one object, the level of
+the chosen class — `sl-silver` for the default class, `sl-bronze` for `service_class: bronze`, `sl-gold`
+for `gold`. An expression reads an object with
 `{lookup: {section: objects, id: $disk.tier, field: protocols}}` (`id`, `type` and `label` always show the object's own values); a `ref` field selects among them with
 `source: {section: objects, type: storage-tier}`.
 
@@ -636,7 +658,7 @@ A product is what a user configures.
 | `availability` | list of `{purpose, window}` | no | When the product is available for which purpose. |
 | `rules` | list of rules | no | Inline rules, applied to this product only ([Rule language](rule-language.md#rule-anatomy)). |
 | `operations` | list of operation ids | no | The operations offered for this product; absent or empty means every operation of the catalog. |
-| `objects` | mapping role → list of object ids | no | Objects the result carries under `objects.<role>`. |
+| `objects` | mapping role → list of object ids or `{id, when}` | no | Objects the result carries under `objects.<role>` (below). |
 | `workflow` | workflow id | no | The order process of this product. |
 | `form` | form id | no | The form that lays this product out. |
 | `ui` | `{icon, color, order}` | no | Display hints for the product tile. |
@@ -651,15 +673,32 @@ input key `options` (a list of option ids; it is not declared as a field). In ex
 result's `values.options` is only the user's selection, and `derived.options` shows `selected`,
 `effective`, `added` and `removed`.
 
-Verified with the Nimbus virtual server (`included: [monitoring]`, group `backup` with `at_most_one`):
+Verified with the Nimbus virtual server. It includes nothing for every class (no `options.included`):
+`optional: [monitoring, patch-service, ha-pair, hardening]`, group `backup` with `at_most_one`. What a
+service class includes is added by derivations (`derive-class-monitoring`, `derive-gold-patching`,
+`derive-gold-backup`) and therefore shows up under `derived.options.added`:
 
 | `values.options` | Outcome |
 |---|---|
-| `[]` | effective `[monitoring]`, orderable |
-| `[backup-basic, backup-extended]` | failed `OPTION_EXCLUDES` (twice, one per option) and `OPTION_GROUP_EXCLUSIVE` |
-| `[ha-pair]` with `service_class: bronze` | failed `OPTION_UNAVAILABLE` ("`available: {ne: [$input.service_class, bronze]}`") and `needs_input` `CONFIRMATION_REQUIRED` |
+| `[]` (default class Silver) | effective `[monitoring]` (added by `derive-class-monitoring`), orderable |
+| `[]` with `service_class: bronze` | effective `[]`, orderable — Bronze includes nothing |
+| `[backup-basic, backup-extended]` | failed `OPTION_EXCLUDES` (twice, one per option: "Basic backup cannot be combined with 'Extended backup'.") and `OPTION_GROUP_EXCLUSIVE` |
+| `[ha-pair]` with `service_class: bronze` | failed `OPTION_UNAVAILABLE` (the option's `available` condition excludes Bronze and members of an application cluster) and `needs_input` `CONFIRMATION_REQUIRED` |
+| `[hardening]` | failed `OPTION_COUPLED` ("Security hardening can only be selected together with 'Managed patching'."), with the suggestion `{add: patch-service, message: "Add 'Managed patching'."}` |
+| `[backup-extended]` with `service_class: bronze` | failed `OPTION_REQUIRES` ("Extended backup requires the option 'Monitoring'.") |
 | `[nope]` | failed `UNKNOWN_OPTION` |
-| `service_class: gold`, no backup | effective `[monitoring, patch-service]` (`patch-service` added by a derivation); failed `BACKUP_REQUIRED` from a rule |
+| `[]` with `service_class: gold` | effective `[monitoring, backup-basic, patch-service]`, all three added by derivations; failed `REDUNDANCY_REQUIRED` from the rule `vs-gold-needs-redundancy` (Gold needs the HA pair or an application cluster) |
+| `[ha-pair]` with `service_class: gold` | effective `[ha-pair, monitoring, backup-basic, patch-service]`; the redundancy rule passes; `needs_input` `CONFIRMATION_REQUIRED` until `derive-ha-partner` is confirmed |
+
+The messages and suggestions of `OPTION_REQUIRES`, `OPTION_EXCLUDES`, `OPTION_COUPLED` and
+`OPTION_REPLACES` name the other option by its `label` (the id when it has none); the suggestion's
+`add` / `remove` key carries the id.
+
+**Objects of a product.** Each role lists object ids. A plain id is always assigned; an entry
+`{id, when}` is assigned only while `when` (an expression over the root namespaces) is true. A condition
+that cannot be decided yet (missing input) keeps the object; a condition that raises an engine error
+drops the entry and is reported under `errors` (`source: objects:<role>:<id>`). An example is in
+[objects](#objects).
 
 **Compatibility.** Each row has exactly one of `allow` and `deny` (`AMBIGUOUS_DEFINITION` otherwise), a
 mapping field → list of values. A `deny` row that matches (every listed field has one of the values) is
@@ -670,8 +709,8 @@ is `needs_input` (`COMPATIBILITY_UNDETERMINED`), else failed. Fields must be dec
 
 ```yaml
 compatibility:
-  - {id: reef-needs-gold-or-silver, deny: {os_family: [reef], service_class: [bronze]},
-     message: "Reef Container OS is not offered in the Bronze class."}
+  - {id: reef-needs-monitoring, deny: {os_family: [reef], service_class: [bronze]},
+     message: "Reef Container OS needs platform monitoring and is offered from Silver upwards."}
 ```
 
 **Variants.**
@@ -894,18 +933,24 @@ the `missing` paths. A **total** is `{charge, period, amount, status}` with stat
 > in the sum, so the amount is a lower bound — and it is `0` when nothing in that bucket was known.
 > Always read `status` (and the line `status`) before using an amount.
 
-Verified with the Nimbus virtual server (Gold, 4 vCPU, 16 GiB, 40 GiB disk, `backup-basic`) and the
-frozen date 2031-06-02:
+The demo catalog has three lists: `list-2025` (window `prices-2025`, superseded), `list-2026` (window
+`prices-2026`, current and open-ended) and `list-atlas` (no window — valid at any time). All three apply
+to the operations `create` and `change` only.
 
-| Context | `price` |
+Verified with the Nimbus virtual server (Gold, 4 vCPU, 16 GiB, one 40 GiB disk, `ha-pair` confirmed) and
+the evaluation date 2026-06-01T10:00:00:
+
+| Request and context | `price` |
 |---|---|
-| `events.provisioning_completed: {at: 2031-05-01, confirmed: true}` | list-2031, `complete`; surcharge 19.6 on `compute` + `memory` (base 98), discount −11.86 on the running total 118.6; recurring total `106.74` |
-| same event, `confirmed: false` | `partial`; the discount is `unknown`; recurring total `118.6`, status `incomplete` |
-| event dated four months ago | `complete`; the discount's `when` is false, so it is absent; recurring total `118.6` |
-| no evaluation date | `completeness: unknown`, `PRICE_LIST_UNDETERMINED` ("The validity of the price list(s) list-2031, list-2032 cannot be decided.") |
-| evaluation date 2034-01-01 | `NO_VALID_PRICE_LIST` |
-| `pricing_date: 2032-03-01` | `list-2032` |
-| product `atlas-server` | `not_priced` |
+| `create` | `list-2026`, `complete`. One-time: `setup` 150. Recurring: `compute` 100 and `memory` 96 (both for two instances), `storage` 5 (the minimum charge), `ha-coordination` 20; surcharge 39.2 on `compute` + `memory` (base 196); discount −26.02 on the running total 260.2 — a new order is quoted with the introductory discount; recurring total `234.18` |
+| `change`, `events.provisioning_completed: {at: 2026-05-01, confirmed: true}` | `complete`; no `setup`; the event-relative window is open, so the discount applies: recurring total `234.18` |
+| `change`, same event with `confirmed: false` (or no event at all) | `partial`; the discount is `unknown`; recurring total `260.2`, status `incomplete` |
+| `change`, event dated four months ago (2026-02-01) | `complete`; the discount's `when` is false, so it is absent; recurring total `260.2` |
+| no evaluation date | `completeness: unknown`, `PRICE_LIST_UNDETERMINED` ("The validity of the price list(s) list-2025, list-2026 cannot be decided.") |
+| evaluation date 2024-06-01 | `NO_VALID_PRICE_LIST` |
+| `pricing_date: 2025-03-01` | `list-2025`: `compute` 96, `memory` 96, recurring total `192` |
+| operation `decommission` | `not_priced` — no list applies to the operation |
+| product `atlas-server` (`platform: atlas-1`, `create`) | `list-atlas`, `complete`: `chassis` 4200, `modules` 1440, `hardware-support` 95; totals one-time `5640`, recurring `95` |
 
 ### forms
 
@@ -981,10 +1026,26 @@ The lifecycle statuses of an inventory record.
 |---|---|---|
 | `color` | text | Display hint. |
 | `terminal` | boolean | The status ends the lifecycle. |
+| `initial` | boolean | The status of a new configuration while it is still a request, i.e. until its workflow reaches a state with a `lifecycle_state`. |
 
-The order of the list matters: the first status is the default of a new record. A workflow state's
+The order of the list matters: the first status is the default of a new record of the plain inventory
+(`POST /servers`, ingest) and of a configuration whose product has no workflow. A new configuration of a
+product **with** a workflow gets the first status marked `initial: true` instead (the first status if
+none is marked): a request is not "in operation" before its workflow says so. A workflow state's
 `lifecycle_state` sets the record's status when it equals a status id; a `bind: status` field sets it
 likewise.
+
+```yaml
+statuses:
+  - {id: active, label: In operation, color: emerald}          # first: default of the plain inventory
+  - {id: planned, label: Planned, color: violet, initial: true} # a saved request
+  - {id: ordered, label: Ordered, color: sky}
+  - {id: provisioning, label: Provisioning, color: amber}
+  - {id: decommissioned, label: Decommissioned, color: zinc, terminal: true}
+```
+
+Verified with the demo catalog: a first save of a virtual server has `status: planned`; the transition
+`order` (state `ordered`, `lifecycle_state: ordered`) sets `ordered`, `go-live` sets `active`.
 
 ### views
 
@@ -1082,9 +1143,10 @@ to: <state>}` (both required: after the time in the state has passed, the instan
 | `from` | list of state ids, at least 1 | yes | |
 | `to` | state id | yes | |
 | `label`, `confirm` | text | no | Display text; `confirm` is a question the client should ask first. |
+| `operations` | list of operation ids | no | The operations whose path this transition belongs to. For any other operation the transition is **not offered at all** (attempting it is `TRANSITION_NOT_AVAILABLE`). Omitted or empty: every operation. |
 | `roles` | list of role ids | no | The actor needs one of them (`ROLE_REQUIRED`). |
 | `requires.evaluation` | `none` \| `complete` \| `orderable` | no | The evaluation the transition needs: none, `completeness: complete`, or `orderable: true`. |
-| `requires.approvals` | `none` \| `resolved` | no | `resolved`: every approval the evaluation needs must be `granted` (`APPROVAL_PENDING`). |
+| `requires.approvals` | `none` \| `resolved` | no | `resolved`: every approval the evaluation needs must be `granted` (`APPROVAL_PENDING`; the message lists the open ones by the `label` of their approval type and their status in words, for example "Open approvals: Capacity approval for oversize memory (not decided)"). |
 | `requires.evidence` | list of names | no | Evidence references that must be on file (`EVIDENCE_REQUIRED`). |
 | `requires.events` | list of event ids | no | Events that must have a confirmed date (`EVENT_REQUIRED`). |
 | `requires.when` | expression | no | Extra condition over `$input`, `$derived`, `$context` (`CONDITION_NOT_MET`, `CONDITION_UNDETERMINED`). Here `$input` is the evaluation's plain `values`, so a quantity is the mapping `{value, unit}`: write `$input.ram.value`. |
@@ -1099,6 +1161,7 @@ to: <state>}` (both required: after the time in the state has passed, the instan
 |---|---|---|---|
 | `id` | identifier | yes | |
 | `starts_on` | event id | yes | The deadline starts when this event has a **confirmed** date. |
+| `ends_on` | event id | no | The event the deadline waits for. Once it has a confirmed date that is not before the start, the deadline is settled: `met` if the event is on or before the due date, `missed` if it is later; `ended_at` carries the date. Without `ends_on` a deadline is never settled. |
 | `duration` | duration | yes | |
 | `requires` | expression | no | A prerequisite; until met the deadline is `not_started`. |
 | `pause_when` | expression | no | While true (or undecidable) the status is `paused`. |
@@ -1106,8 +1169,24 @@ to: <state>}` (both required: after the time in the state has passed, the instan
 | `label` | text | no | |
 
 Status of a deadline: `not_started` (event not confirmed, or prerequisite not met), `running`, `paused`,
-`overdue` (now is after the due date), `unknown` (an expression failed). See
-[Units and time](units-and-time.md#deadlines).
+`overdue` (now is after the due date), `met` / `missed` (the `ends_on` event happened in time / late),
+`unknown` (an expression failed). See [Units and time](units-and-time.md#deadlines).
+
+**One workflow, several operations.** A workflow instance starts in `initial` for every operation: a new
+configuration, and again when a later operation starts on a stored one
+([API](api.md#saving-a-configuration)). `operations` on a transition gives each operation its own path
+through the same states. The demo catalog's `order-flow`:
+
+| Operation | Path | Transitions of this operation only |
+|---|---|---|
+| `create` | `draft` → `review` → `reserved` → `ordered` → `active` | `reserve`, `order`, `go-live`, `cancel` |
+| `change` | `draft` → `review` → `active` | `apply-change` |
+| `decommission` | `draft` → `review` → `decommissioned` | `confirm-decommission`, `withdraw` (back to `active`) |
+
+`submit` and `reject` carry no `operations` and belong to every path. Verified with the YAML test
+`virtual-server-life-cycle`: in `draft` a new server is offered `submit` and `cancel`, a change only
+`submit`, a decommissioning `submit` and `withdraw`; in `review` a change is offered `reject` and
+`apply-change`; in `decommissioned` and `cancelled` nothing is offered.
 
 The loader warns about states unreachable from `initial` (`UNREACHABLE_STATE`, following transitions and
 expiries) and rejects unknown states in `initial`, `from`, `to` and `expires.to`.
@@ -1115,33 +1194,66 @@ expiries) and rejects unknown states in `initial`, `from`, `to` and `expires.to`
 ```yaml
 workflows:
   - id: order-flow
+    label: Server life cycle
     initial: draft
     states:
       - {id: draft, label: Draft}
       - {id: review, label: Technical review, editable: false}
       - id: reserved
+        label: Reserved
         editable: false
         expires: {after: {amount: 10, unit: business_days, calendar: business}, to: draft}
-      - {id: ordered, editable: false, lifecycle_state: ordered}
+      - {id: ordered, label: Ordered, editable: false, lifecycle_state: ordered}
+      - {id: active, label: In operation, lifecycle_state: active}
+      - {id: decommissioned, label: Decommissioned, final: true, editable: false, lifecycle_state: decommissioned}
+      - {id: cancelled, label: Cancelled, final: true, editable: false}
     transitions:
-      - id: submit
+      - id: submit                         # every operation
         from: [draft]
         to: review
         roles: [requester]
         requires: {evaluation: complete}
         lock: [os_family, environment]
-      - id: order
+      - id: order                          # new server only
+        operations: [create]
         from: [reserved]
         to: ordered
         roles: [order-desk]
         requires: {evaluation: orderable, approvals: resolved, evidence: [budget-release]}
+        recheck: true
         record_events: [order_confirmed]
+        confirm: "This places a binding order."
         actions:
           - {type: emit_event, name: order_placed}
           - {type: export, export: order-sheet}
+      - id: apply-change                   # change of a server in operation
+        operations: [change]
+        from: [review]
+        to: active
+        roles: [reviewer]
+        requires: {evaluation: orderable, approvals: resolved}
+      - id: confirm-decommission           # decommissioning
+        operations: [decommission]
+        from: [review]
+        to: decommissioned
+        roles: [reviewer]
+        requires: {approvals: resolved}
+        record_events: [decommission_confirmed]
     deadlines:
-      - {id: delivery, starts_on: order_confirmed, duration: {amount: 10, unit: business_days, calendar: business}}
+      # Starts with the confirmed order, settled by the confirmed provisioning.
+      - id: delivery
+        label: Delivery period
+        starts_on: order_confirmed
+        ends_on: provisioning_completed
+        duration: {amount: 10, unit: business_days, calendar: business}
+      - id: data-deletion
+        label: Data deletion
+        starts_on: decommission_confirmed
+        duration: {amount: 30, unit: days}
 ```
+
+(Excerpt of [`examples/process.yml`](../../examples/process.yml); the full workflow also has `reject`,
+`reserve`, `go-live`, `cancel` and `withdraw`.)
 
 ### exports
 
@@ -1257,10 +1369,10 @@ check; a request that gives `size: 1`, `size2: 1`, `size3: 1` and `n: 4` keeps t
 
 | Place | Rule |
 |---|---|
-| `statuses` | The first status is the default status of a new record. |
+| `statuses` | The first status is the default status of a new record; the first one marked `initial: true` is the status of a new configuration whose product has a workflow (see [statuses](#statuses)). |
 | `forms` | The first form in load order that matches a product and operation (see [forms](#forms)). |
 | `views` | The first view of kind `list` is the one evaluated for the inventory list. |
-| `operations` | A configuration saved without an operation gets the first operation (in load order) whose `from_states` allows the record's lifecycle state. |
+| `operations` | A configuration saved or opened without an operation keeps its stored operation while that operation still has a transition to take; otherwise (a new configuration, or a finished operation) it gets the first operation (in load order) whose `from_states` allows the record's lifecycle state ([API](api.md#saving-a-configuration)). |
 | lists inside an item | `steps`, `tiers`, `fields`, `groups`: shown and evaluated in the order written. Rule steps stop at the first step that does not pass. |
 | rules and derivations | Their *order of evaluation* does not change a verdict. Derivations run in dependency order; the order of checks in a result follows the catalog's load order. |
 

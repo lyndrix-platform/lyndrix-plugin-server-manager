@@ -443,7 +443,7 @@ Every kind has the keys below in addition to the common item keys (`id` is requi
 | `field` | text | choices | The field whose choices are judged. |
 | `patch` | list | catalog | Changes applied to a copy of the catalog (below). |
 | `steps` | list | workflow | The scenario (below). |
-| `state` | mapping | workflow | Initial workflow instance state, for example `{state: reserved, entered_at: 2031-06-02}`. |
+| `state` | mapping | workflow | Initial workflow instance state, for example `{state: reserved, entered_at: 2026-06-01}` or `{state: active}` for a server that is already in operation. |
 | `requester` | text | workflow | Identity of the requester, for the self-approval rule; default `requester`. |
 | `export` | id | export | The export profile to render. |
 | `expect` | mapping | all (for workflow: optional) | What must hold. A test without `expect` and without `steps` is `MISSING_KEY`. |
@@ -475,27 +475,35 @@ the ones given must all hold.
 | `price` | `{completeness, price_list, lines, totals}` | `completeness` and `price_list` equal; every named line (price positions **and** adjustments, by id) matches — a number compares `amount`, a mapping must be a subset (`{amount: 0, status: included}`), `null` means absent; every named total equals `amount`, keyed by `charge` or `charge:period` (`"recurring:month"`) |
 | `errors` | list of codes | the engine errors have exactly these codes. **Without this key any engine error fails the test** ("unexpected engine errors") |
 
-Example from the demo catalog — a boundary of the sales window and an event-relative price:
+Examples from the demo catalog ([`examples/tests/evaluation.yml`](../../examples/tests/evaluation.yml)) —
+the exclusive end of a sales window and an event-relative price:
 
 ```yaml
-  - id: first-day-after-sales-window
-    description: The window end is exclusive; the price list of the new year applies and has no memory price.
+  - id: first-day-after-phase-out-window
+    description: The window end is exclusive. Only the variant is closed, the product window is still open.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2032-01-01}
-    input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
+    context: {evaluation_date: 2027-07-01}
+    input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: bronze, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
       orderable: false
+      variant: vs-basic
       codes: {present: [OUTSIDE_WINDOW]}
-      price: {price_list: list-2032, lines: {compute: 26}}
+      outcomes:
+        "availability:variant:new_order:sales-bronze": failed
+        "availability:product:new_order:sales-gen2": passed
 
   - id: event-relative-discount-applies
+    description: A change two months after the confirmed provisioning still carries the introductory discount.
     product: virtual-server
-    operation: create
+    operation: change
+    existing: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
+               disks: [{id: sys, tier: standard, size: 50, role: system}]}
     context:
-      evaluation_date: 2031-08-10
-      events: {provisioning_completed: {at: 2031-06-15, confirmed: true}}
+      lifecycle_state: active
+      evaluation_date: 2026-08-10
+      events: {provisioning_completed: {at: 2026-06-15, confirmed: true}}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
             disks: [{id: sys, tier: standard, size: 50, role: system}]}
     expect:
@@ -506,6 +514,10 @@ Example from the demo catalog — a boundary of the sales window and an event-re
           introductory-discount: {amount: -9.8, base_amount: 98}   # 10 % of 50 + 48
         totals: {"recurring:month": 88.2}
 ```
+
+The demo catalog's tests never use "today": every test that depends on a date passes a fixed
+`context.evaluation_date` (most of them 2026-06-01, a Monday), so the 117 tests give the same result on
+any day.
 
 ### `choices`
 
@@ -526,7 +538,7 @@ why not ([API: choices](api.md#choices)). Needs `field`; the request is built li
     product: virtual-server
     operation: create
     field: ram
-    context: {evaluation_date: 2031-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {os_family: tux, vcpu: 4}
     expect:
       available: [8, 16, 32, 64]
@@ -538,6 +550,18 @@ boolean, a list field's item type, the product's options (`field: options`), or,
 its `presets` (else `domain.values`). A choice that needs an approval is available with
 `approval_required: true`; verified with a field whose preset `128` lies in an exception of the domain
 that names an approval type: `expect: {available: [8, 64, 128], approval_required: [128]}` passed.
+
+Two rules decide what counts as a reason against a choice ([API: choices](api.md#choices)); the demo
+catalog has a test for each in [`examples/tests/paths.yml`](../../examples/tests/paths.yml):
+
+- A failing rule that declares `paths` makes a choice unavailable only when those paths name the judged
+  field. `gold-stays-selectable-before-redundancy-is-chosen`: the rule `vs-gold-needs-redundancy` fails
+  for Gold without redundancy, but its `paths` are `input.options` and `input.cluster`, so
+  `field: service_class` reports `available: [bronze, silver, gold]`.
+- For a multi-select field (`options`, a `list` or a `set`) a check that fails both with and without the
+  candidate is not a reason against it. `missing-redundancy-does-not-grey-out-other-options`: with
+  `service_class: gold` and nothing selected, the redundancy rule fails whichever option is added, and
+  all six options stay available.
 
 ### `catalog`
 
@@ -583,19 +607,29 @@ recurse into itself.
 Walks a configuration through its workflow: transitions, roles, evidence, events, approvals, locks,
 expiries and deadlines. The scenario is a list of **steps**; a step is processed in this order:
 
-1. `input` — merged into the values. If fields locked by an earlier transition would change, the
+1. `operation` — starts a new operation on the stored configuration: the request's operation becomes
+   the given one, the values as evaluated in the previous step (defaults and bundle values included;
+   in a first step: the test's `input`) become `existing`, and the workflow instance goes back to its
+   `initial` state with no locks and no evidence. Events and approvals on file stay, and so does the
+   lifecycle state: a transition into a state with a `lifecycle_state` sets `context.lifecycle_state`
+   for the following steps, which is what lets a `change` start after `go-live`.
+2. `input` — merged into the values. If fields locked by an earlier transition would change, the
    change is dropped and reported to `expect.locked`.
-2. `evidence` — `{name: reference}` put on file.
-3. `events` — event dates put on file.
-4. The state is updated for expiries at the step's time `at`.
-5. The configuration is evaluated (with the approvals granted so far and the events on file).
-6. `approve` — records a decision; the step ends here.
-7. otherwise, without `transition`: checks `expect.state` and `expect.deadlines`.
-8. otherwise the transition is tried and applied if allowed.
+3. `evidence` — `{name: reference}` put on file.
+4. `events` — event dates put on file.
+5. The state is updated for expiries at the step's time `at`.
+6. The configuration is evaluated (with the approvals granted so far and the events on file).
+7. `approve` — records a decision; the step ends here.
+8. otherwise, without `transition`: checks `expect.state`, `expect.offered`, `expect.orderable`,
+   `expect.completeness` and `expect.deadlines`.
+9. otherwise the transition is tried and applied if allowed. Only the transitions of the current
+   operation exist ([Catalog format: workflows](catalog-format.md#workflows)); any other is
+   `TRANSITION_NOT_AVAILABLE`.
 
 | Step key | Meaning |
 |---|---|
 | `at` | The time of the step (`evaluation_date`); default: the test's `context.evaluation_date`. |
+| `operation` | Operation id: start this operation on the configuration as it stands (a change or a decommissioning of a server that went live earlier in the same test, or of one the test starts with through `state: {state: active}`). |
 | `input` | Values to merge into the configuration. |
 | `evidence` | Evidence references to put on file. |
 | `events` | `{event: {at, confirmed}}` or `{event: date}` put on file. |
@@ -608,12 +642,14 @@ expiries and deadlines. The scenario is a list of **steps**; a step is processed
 | Step `expect` key | Meaning |
 |---|---|
 | `allowed` | whether the transition was allowed |
-| `reasons` | codes that must appear among the reasons (for an approval: why it was refused; for a transition that does not exist in the current state: `TRANSITION_NOT_AVAILABLE`) |
+| `reasons` | codes that must appear among the reasons (for an approval: why it was refused; for a transition that does not exist in the current state or does not belong to the current operation: `TRANSITION_NOT_AVAILABLE`) |
 | `state` | the state after the step |
+| `offered` | (step without `transition`) exactly these transition ids are offered in the current state for the current operation and the step's `roles`, whether allowed or not; order does not matter, `[]` means none |
+| `orderable`, `completeness` | (step without `transition`) equal the evaluation of the step |
 | `locked` | exactly these field paths were changed by `input` although locked |
 | `actions` | exactly these action types came out of the transition, in order (`[emit_event, export]`) |
 | `granted` | whether the `approve` decision was recorded (it needs an open approval of that type and no reason against it) |
-| `deadlines` | mapping deadline id → status; a subset of the deadline statuses |
+| `deadlines` | (step without `transition`) mapping deadline id → status (`not_started`, `running`, `paused`, `overdue`, `met`, `missed`, `unknown`); a subset of the deadline statuses |
 
 A `workflow` test needs a product with a `workflow`. The test-level `expect` is optional; the steps carry
 the expectations.
@@ -624,9 +660,9 @@ the expectations.
     description: An approval covers a defined configuration, expires and becomes stale when the covered fields change.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-02}
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: gold, vcpu: 32, ram: 384 GiB,
-            options: [backup-basic], disks: [{id: sys, tier: standard, size: 40, role: system}]}
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 40, role: system}]}
     steps:
       - {transition: submit, roles: [requester], expect: {allowed: true, state: review}}
       - {transition: reserve, roles: [reviewer], expect: {allowed: false, reasons: [NOT_ORDERABLE, APPROVAL_PENDING]}}
@@ -637,14 +673,54 @@ the expectations.
       - {transition: reserve, roles: [reviewer], expect: {allowed: true, state: reserved}}
       - {transition: reject, roles: [reviewer], expect: {state: draft}}
       # 31 days later the approval has expired.
-      - {at: 2031-07-03, transition: submit, roles: [requester], expect: {state: review}}
-      - {at: 2031-07-03, transition: reserve, roles: [reviewer], expect: {allowed: false, reasons: [APPROVAL_PENDING]}}
+      - {at: 2026-07-02, transition: submit, roles: [requester], expect: {state: review}}
+      - {at: 2026-07-02, transition: reserve, roles: [reviewer], expect: {allowed: false, reasons: [APPROVAL_PENDING]}}
 ```
+
+A test may walk through several operations. The step key `operation` starts the next one on the
+configuration as it stands; from then on only that operation's transitions are offered. From
+[`examples/tests/paths.yml`](../../examples/tests/paths.yml), a change of a server that the test starts
+with in operation:
+
+```yaml
+  - id: virtual-server-change-is-checked
+    kind: workflow
+    description: A change is judged against the server in operation — disks cannot shrink, the OS stays.
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
+    state: {state: active}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            disks: [{id: sys, tier: standard, size: 50, role: system}, {id: data, tier: fast, size: 200}]}
+    steps:
+      - {operation: change, input: {os_family: pane}, expect: {state: draft, orderable: false}}
+      - {input: {os_family: tux, disks: [{id: sys, tier: standard, size: 50, role: system}]}, expect: {orderable: false}}
+      - {input: {disks: [{id: sys, tier: standard, size: 50, role: system}, {id: data, tier: fast, size: 400}]},
+         expect: {orderable: true}}
+      - {transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {transition: apply-change, roles: [reviewer], expect: {allowed: true, state: active}}
+```
+
+and the steps of `virtual-server-life-cycle` in the same file that check which transitions each
+operation is offered:
+
+```yaml
+      - {expect: {state: draft, orderable: true, offered: [submit, cancel]}}                  # new server
+      - {at: 2026-09-01, operation: change, input: {ram: 32 GiB}, expect: {state: draft, orderable: true, offered: [submit]}}
+      - {at: 2026-09-01, expect: {offered: [reject, apply-change]}}                           # after submit
+      - {at: 2027-03-01, operation: decommission, expect: {state: draft, offered: [submit, withdraw]}}
+      - {at: 2027-03-10, expect: {state: decommissioned, offered: [], deadlines: {data-deletion: running}}}
+```
+
+A failing expectation names the step, verified with a private file:
+`step 1: offered transitions: expected ['submit'], got ['cancel', 'submit']` and
+`step 1: orderable: expected False, got True`.
 
 The reasons a transition can be refused with are `ROLE_REQUIRED`, `EVALUATION_REQUIRED`,
 `STALE_REVISION`, `STALE_CATALOG`, `EVALUATION_ERROR`, `EVALUATION_INCOMPLETE`, `NOT_ORDERABLE`,
 `APPROVAL_PENDING`, `EVIDENCE_REQUIRED`, `EVENT_REQUIRED`, `CONDITION_UNDETERMINED`,
-`CONDITION_NOT_MET`; for approvals `UNKNOWN_APPROVAL_TYPE`, `ROLE_REQUIRED`, `EVIDENCE_REQUIRED`,
+`CONDITION_NOT_MET`, and `TRANSITION_NOT_AVAILABLE` (verified: `apply-change` attempted in `review`
+during a `create`); for approvals `UNKNOWN_APPROVAL_TYPE`, `ROLE_REQUIRED`, `EVIDENCE_REQUIRED`,
 `SELF_APPROVAL`.
 
 ### `export`
@@ -666,7 +742,7 @@ compares the output.
     export: configuration-document
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB, cost_center: CC-4711,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -676,6 +752,7 @@ compares the output.
         variant: vs-standard
         sizing: {vcpu: 4, memory_gib: 16, storage_gib: 40}
         cost_center: null
+        fields: {memory: {value: 16, unit: GiB}, key_reference: null}
         orderable: true
 ```
 
@@ -803,8 +880,11 @@ The recipe, for the field `cpu` with `domain: {intervals: [{min: 1, max: 16}]}`:
 - **Make everything else valid.** Choose the other values so that the only open question is the edge —
   note `ram: 1 GiB` with `cpu: 1` in the lower-bound test, chosen so that the memory-per-CPU rule holds.
 - **Test the exclusive end.** For a [window](units-and-time.md#windows) test the last instant inside and
-  the first instant outside: the demo catalog's `last-day-of-sales-window` (`2031-12-31`, orderable) and
-  `first-day-after-sales-window` (`2032-01-01`, `OUTSIDE_WINDOW`).
+  the first instant outside: the demo catalog's `last-day-of-phase-out-window` (`2027-06-30`, orderable)
+  and `first-day-after-phase-out-window` (`2027-07-01`, `OUTSIDE_WINDOW`); for price lists
+  `last-day-of-old-price-list` (`2025-12-31`, `list-2025`) and `first-day-of-current-price-list`
+  (`2026-01-01`, `list-2026`). An open-ended window gets a test far in the future
+  (`open-ended-window-stays-open`, `2040-03-15`).
 - **Test steps.** A domain with `step: 2` needs a value inside the interval but off the step
   (`memory-step`: 7 GiB with a step of 2 is `OUTSIDE_DOMAIN`), and discrete `values` need a value
   *between* allowed ones (`discrete-values-are-not-a-range`: 3 between 2 and 4).
