@@ -293,7 +293,9 @@ PRODUCT = item({
     "availability": List(Obj({"purpose": Str(WINDOW_PURPOSES), "window": Ref("windows")}, required=("purpose", "window"))),
     "rules": List(RULE),
     "operations": List(Ref("operations")),
-    "objects": Map(List(Ident())).doc("Assigned catalog objects by role, e.g. `service_level: [gold]`."),
+    "objects": Map(List(OneOf(Ident(), Obj({"id": Ident(), "when": Expr()}, required=("id",))))).doc(
+        "Assigned catalog objects by role, e.g. `service_level: [gold]`; an entry `{id, when}` is assigned "
+        "only while its condition holds."),
     "workflow": Ref("workflows"),
     "form": Ref("forms"),
     "ui": Obj({"icon": Str(), "color": Str(), "order": Num(integer=True)}),
@@ -460,7 +462,11 @@ SECTIONS: dict[str, Spec] = {
         "result": Obj({"sections": List(Str(("checks", "derived", "items", "price", "approvals", "objects")))}),
     }, required=("steps",)),
     "environments": item({"group": Str(), "group_label": Text, "icon": Str(), "color": Str()}),
-    "statuses": item({"color": Str(), "terminal": Bool()}),
+    "statuses": item({
+        "color": Str(), "terminal": Bool(),
+        "initial": Bool().doc("Status of a new configuration while it is still a request, i.e. until its "
+                              "workflow reaches a state with a `lifecycle_state`."),
+    }),
     "views": item({
         "kind": Str(("list", "detail")),
         "columns": List(Obj({"id": Ident(), "label": Text, "value": Expr("row"),

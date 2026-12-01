@@ -691,8 +691,21 @@ class _Run:
             # options are recomputed on every evaluation (see derived.options).
             values[OPTIONS_FIELD] = list(self.options["selected"])
         objects = {}
-        for role, ids in ((self.product or {}).get("objects") or {}).items():
-            objects[role] = [to_plain(runner.services.lookup("objects", str(i))) for i in ids]
+        for role, entries in ((self.product or {}).get("objects") or {}).items():
+            chosen = []
+            for entry in entries:
+                if isinstance(entry, Mapping):
+                    # Assigned on a condition, e.g. the service level of the chosen class.
+                    try:
+                        verdict = runner.condition(entry.get("when"), {})
+                    except EvalError as exc:
+                        runner.error(f"objects:{role}:{entry['id']}", exc)
+                        continue
+                    if not is_gap(verdict) and not verdict:
+                        continue
+                    entry = entry["id"]
+                chosen.append(to_plain(runner.services.lookup("objects", str(entry))))
+            objects[role] = chosen
         summary = {outcome: outcomes.count(outcome) for outcome in sorted(set(outcomes))}
         return {
             "catalog": catalog.describe(),
@@ -896,17 +909,37 @@ class Engine:
         values = dict(request.get("values") or {})
         multi = field_id == OPTIONS_FIELD or (field is not None and field["type"] in ("list", "set"))
         current = list(values.get(field_id) or ()) if multi else None
+        def failing(selection: list) -> set[str]:
+            key = tuple(selection)
+            if key not in known:
+                known[key] = {c["id"] for c in self.evaluate(
+                    {**request, "values": {**values, field_id: selection}}, price=False, focus=field_id)["checks"]
+                    if c["outcome"] == "failed" and c["effect"] == "block"}
+            return known[key]
+
+        known: dict[tuple, set[str]] = {}
         for candidate in candidates:
             if multi:
                 trial_value = current if candidate["id"] in current else current + [candidate["id"]]
+                # A member of a selection is judged by what it adds: a check
+                # that fails with and without it is not a reason against it.
+                unrelated = failing([v for v in current if v != candidate["id"]])
             else:
                 trial_value = candidate["id"]
+                unrelated = set()
             trial = self.evaluate({**request, "values": {**values, field_id: trial_value}}, price=False, focus=field_id)
             reasons, undetermined, approval = [], [], False
             for check in trial["checks"]:
-                if not _concerns(check["paths"], field_id) and check["source"] not in ("rule",):
+                named = _concerns(check["paths"], field_id)
+                if not named and check["source"] not in ("rule",):
+                    continue
+                if check["id"] in unrelated:
                     continue
                 if check["outcome"] == "failed" and check["effect"] == "block":
+                    if not named and check["paths"]:
+                        # A rule that names its paths states what it is a
+                        # requirement on; a field it merely reads stays free.
+                        continue
                     reasons.append({"code": check["code"], "message": check["message"], "check": check["id"],
                                     "suggestions": check.get("suggestions") or []})
                 elif check["outcome"] == "requires_approval":
@@ -974,10 +1007,20 @@ class Engine:
         assert run.runner is not None
         runner = run.runner
         by_path: dict[str, list[dict]] = {}
+        # A rule or derivation that waits for input is not a second message at
+        # every field it reads: an empty required field already says so itself.
+        # Such a check is shown only at a missing field that has no message of
+        # its own; the review lists all open points in any case.
+        asked = {p for c in evaluation["checks"] if c["source"] == "field" and c["outcome"] == "needs_input"
+                 for p in c["paths"]}
         for check in evaluation["checks"]:
             if check["outcome"] in ("passed", "not_applicable"):
                 continue
-            for path in check["paths"]:
+            paths = check["paths"]
+            if check["outcome"] == "needs_input" and check["source"] in ("rule", "derivation"):
+                missing = {m["path"] for m in check.get("missing") or ()}
+                paths = [p for p in paths if not p.startswith("input.") or (p in missing and p not in asked)]
+            for path in paths:
                 by_path.setdefault(path, []).append(
                     {k: check[k] for k in ("id", "outcome", "severity", "effect", "code", "message")})
 

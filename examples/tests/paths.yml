@@ -414,3 +414,48 @@ tests:
       - {at: 2027-05-04, transition: confirm-decommission, roles: [order-desk], expect: {allowed: false, reasons: [ROLE_REQUIRED]}}
       - {at: 2027-05-04, transition: confirm-decommission, roles: [reviewer], expect: {allowed: true, state: decommissioned}}
       - {at: 2027-05-04, expect: {offered: [], deadlines: {data-deletion: running}}}
+
+  # ── what the form offers ───────────────────────────────────────────────────
+  - id: gold-stays-selectable-before-redundancy-is-chosen
+    description: The redundancy rule names the fields it is a requirement on; the class itself is not greyed out.
+    kind: choices
+    product: virtual-server
+    operation: create
+    field: service_class
+    context: {evaluation_date: 2026-06-01}
+    input: {os_family: tux}
+    expect:
+      available: [bronze, silver, gold]
+
+  - id: reef-is-not-offered-in-bronze
+    kind: choices
+    product: virtual-server
+    operation: create
+    field: service_class
+    context: {evaluation_date: 2026-06-01}
+    input: {os_family: reef}
+    expect:
+      available: [silver, gold]
+      unavailable: {bronze: [INCOMPATIBLE_COMBINATION]}
+
+  - id: missing-redundancy-does-not-grey-out-other-options
+    description: An option is judged by what it adds — a failure that exists without it is no reason against it.
+    kind: choices
+    product: virtual-server
+    operation: create
+    field: options
+    context: {evaluation_date: 2026-06-01}
+    input: {os_family: tux, service_class: gold}
+    expect:
+      available: [monitoring, patch-service, ha-pair, hardening, backup-basic, backup-extended]
+
+  - id: atlas-offers-silver-and-gold
+    kind: choices
+    product: atlas-server
+    operation: create
+    field: service_class
+    context: {evaluation_date: 2026-06-01}
+    input: {platform: atlas-1}
+    expect:
+      available: [silver, gold]
+      unavailable: {bronze: [INCOMPATIBLE_COMBINATION]}

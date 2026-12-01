@@ -89,8 +89,13 @@ environments:
   - {id: "nimbus:prod", label: Production, group: nimbus, group_label: Nimbus cloud, icon: cloud_done, color: red}
   - {id: "nimbus:dev", label: Development, group: nimbus, group_label: Nimbus cloud, icon: developer_mode, color: green}
 
+# The first status is the default of the plain inventory; `initial` marks the
+# status of a new configuration that is still a request. The workflow sets the
+# others through the `lifecycle_state` of its states.
 statuses:
-  - {id: active, label: Active, color: emerald}
+  - {id: active, label: In operation, color: emerald}
+  - {id: planned, label: Planned, color: violet, initial: true}
   - {id: ordered, label: Ordered, color: sky}
+  # Reported by the provisioning automation through the ingest interface.
   - {id: provisioning, label: Provisioning, color: amber}
   - {id: decommissioned, label: Decommissioned, color: zinc, terminal: true}

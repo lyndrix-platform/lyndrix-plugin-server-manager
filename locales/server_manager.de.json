@@ -337,7 +337,7 @@
     "service": "Service"
   },
   "scope": {
-    "instance": "pro Instanz",
+    "instance": "dieser Server",
     "member": "pro Mitglied",
     "shared": "gemeinsam",
     "order": "pro Bestellung"

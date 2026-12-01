@@ -14,7 +14,9 @@ products:
     workflow: order-flow
     form: atlas-server-form
     objects:
-      service_level: [sl-silver, sl-gold]
+      service_level:
+        - {id: sl-silver, when: {eq: [$input.service_class, silver]}}
+        - {id: sl-gold, when: {eq: [$input.service_class, gold]}}
     availability:
       - {purpose: new_order, window: sales-atlas}
     fields:
@@ -87,7 +89,7 @@ products:
         assert: {is_set: $input.cluster}
         code: REDUNDANCY_REQUIRED
         message: "Gold commits to an availability and needs redundancy: assign the Atlas server to an application cluster."
-        paths: [input.cluster, input.service_class]
+        paths: [input.cluster]
       # A change of a server in operation: the bundle stays, memory only grows.
       - id: atlas-platform-unchanged
         title: The platform cannot be changed

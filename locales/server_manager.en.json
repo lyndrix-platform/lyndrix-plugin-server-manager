@@ -337,7 +337,7 @@
     "service": "service"
   },
   "scope": {
-    "instance": "per instance",
+    "instance": "this server",
     "member": "per member",
     "shared": "shared",
     "order": "per order"

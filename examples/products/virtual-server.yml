@@ -43,8 +43,12 @@ products:
     operations: [create, change, decommission]
     workflow: order-flow
     form: virtual-server-form
+    # The service level that goes with the chosen class.
     objects:
-      service_level: [sl-bronze, sl-silver, sl-gold]
+      service_level:
+        - {id: sl-bronze, when: {eq: [$input.service_class, bronze]}}
+        - {id: sl-silver, when: {eq: [$input.service_class, silver]}}
+        - {id: sl-gold, when: {eq: [$input.service_class, gold]}}
     availability:
       - {purpose: new_order, window: sales-gen2}
       - {purpose: change, window: change-gen2}
@@ -165,7 +169,8 @@ products:
         assert: {any: [{in: [ha-pair, $input.options]}, {is_set: $input.cluster}]}
         code: REDUNDANCY_REQUIRED
         message: "Gold commits to an availability and needs redundancy: select the high-availability pair or assign the server to an application cluster."
-        paths: [input.options, input.cluster, input.service_class]
+        # The class stays selectable: redundancy is asked for where it is chosen.
+        paths: [input.options, input.cluster]
 
 rules:
   - id: vs-system-disk-size
