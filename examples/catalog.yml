@@ -32,6 +32,7 @@ files:
   - {path: tests/evaluation.yml, sections: [tests]}
   - {path: tests/process.yml, sections: [tests]}
   - {path: tests/catalog.yml, sections: [tests]}
+  - {path: tests/paths.yml, sections: [tests]}
 
 limits:
   max_choices: 100

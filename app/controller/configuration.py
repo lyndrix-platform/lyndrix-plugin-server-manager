@@ -854,7 +854,7 @@ class ConfigurationMixin:
                     for s in workflow["states"]],
             transitions=wf.transitions(catalog, workflow, state=current["state"], actor_roles=actor.roles,
                                        evaluation=evaluation, instance=instance, context=request["context"],
-                                       locale=actor.locale),
+                                       locale=actor.locale, operation=request.get("operation")),
             deadlines=wf.deadlines(catalog, workflow, instance, evaluation, request["context"], now),
             locked=instance["locked"],
         )
@@ -902,7 +902,7 @@ class ConfigurationMixin:
         offered = wf.transitions(
             catalog, workflow, state=current["state"], actor_roles=actor.roles, evaluation=evaluation,
             instance=instance, context=request["context"], locale=actor.locale,
-            claimed={"catalog_hash": claimed.get("catalog_hash")})
+            claimed={"catalog_hash": claimed.get("catalog_hash")}, operation=request.get("operation"))
         chosen = next((t for t in offered if t["id"] == str(transition_id)), None)
         if chosen is None:
             raise DeniedError(f"'{transition_id}' is not available in the state '{current['state']}'.",

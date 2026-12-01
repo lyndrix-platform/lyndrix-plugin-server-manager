@@ -340,6 +340,8 @@ TRANSITION = Obj({
     "id": Ident(), "label": Text,
     "from": List(Ident(), min_items=1), "to": Ident(),
     "roles": List(Ref("roles")),
+    "operations": List(Ref("operations")).doc(
+        "Operations whose path this transition belongs to; omit for every operation."),
     "requires": Obj({
         "evaluation": Str(("none", "complete", "orderable")),
         "when": Expr(),

@@ -67,7 +67,7 @@ class Clock:
     """The service clock, frozen for a test (the demo catalog's tests never run on "today")."""
 
     def __init__(self) -> None:
-        self.now = dt.datetime(2025, 6, 2, 10, 0, 0)
+        self.now = dt.datetime(2026, 6, 1, 10, 0, 0)
 
     def __call__(self) -> dt.datetime:
         return self.now

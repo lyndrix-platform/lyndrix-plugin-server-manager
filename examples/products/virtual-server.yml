@@ -15,14 +15,28 @@ products:
         bind: environment_id
         widget: cards
         source: {section: environments}
+      # The service class is common to all server products; a product narrows
+      # the offer with `compatibility` and assigns the matching service levels.
+      - id: service_class
+        type: enum
+        dimension: service-class
+        label: Service class
+        required: true
+        default: silver
+        widget: cards
+        bind: service_class_id
+        help: "Decides support hours, included services and whether redundancy is needed."
+      - {id: cluster, type: identifier, label: Application cluster, group_key: true, placeholder: db-cluster-01,
+         help: "Servers with the same cluster name back each other up and are checked together. Leave empty for a stand-alone server."}
+      - {id: go_live, type: date, label: Planned go-live}
       - {id: notes, type: string, label: Notes, bind: notes, widget: textarea, max_length: 2000, classification: internal}
       - {id: cost_center, type: string, label: Cost centre, format: cost-center, classification: confidential,
-         help: "Format CC-0000."}
+         placeholder: CC-1234, help: "Format CC-0000. Needed for the budget release."}
 
   - id: virtual-server
     extends: server-base
     label: Virtual server
-    description: Freely sized virtual machine with an OS dependent memory range.
+    description: Freely sized virtual machine. All three service classes; Gold needs the HA pair or an application cluster.
     tags: [virtual]
     ui: {icon: cloud, color: cyan, order: 10}
     external_refs: {article: "NB-VS-100"}
@@ -30,7 +44,7 @@ products:
     workflow: order-flow
     form: virtual-server-form
     objects:
-      service_level: [sl-bronze, sl-gold]
+      service_level: [sl-bronze, sl-silver, sl-gold]
     availability:
       - {purpose: new_order, window: sales-gen2}
       - {purpose: change, window: change-gen2}
@@ -43,14 +57,6 @@ products:
         required: true
         widget: cards
         bind: os_family_id
-      - id: service_class
-        type: enum
-        dimension: service-class
-        label: Service class
-        required: true
-        default: silver
-        widget: tiles
-        bind: service_class_id
       - id: vcpu
         type: integer
         label: vCPU
@@ -98,21 +104,20 @@ products:
         when_hidden: clear
         classification: confidential
         export: {include: false}
-      - {id: cluster, type: identifier, label: Cluster group, group_key: true,
-         help: "Members of one group are checked together."}
-      - {id: forecast_egress, type: quantity, unit: GB, label: Expected monthly data transfer}
-      - {id: go_live, type: date, label: Planned go-live}
+      - {id: forecast_egress, type: quantity, unit: GB, label: Expected monthly data transfer,
+         help: "Optional. Only used for a cost estimate."}
       - id: total_storage
         type: computed
         label: Total storage
         expr: {def: total_disk_capacity}
+    # Nothing is included for every class: what a class includes is added by
+    # the derivations in rules.yml and shows up as an effective option.
     options:
-      included: [monitoring]
-      optional: [patch-service, ha-pair, hardening]
+      optional: [monitoring, patch-service, ha-pair, hardening]
       groups: [backup]
     compatibility:
-      - {id: reef-needs-gold-or-silver, deny: {os_family: [reef], service_class: [bronze]},
-         message: "Reef Container OS is not offered in the Bronze class."}
+      - {id: reef-needs-monitoring, deny: {os_family: [reef], service_class: [bronze]},
+         message: "Reef Container OS needs platform monitoring and is offered from Silver upwards."}
     variant_selection: unique
     variants:
       - {id: vs-standard, label: Standard, match: {service_class: silver}, external_refs: {article: "NB-VS-100-S"}}
@@ -154,6 +159,13 @@ products:
         paths: [input.disks]
         suggest:
           - {set: "disks[0].role", value: system, message: "Mark the first disk as system disk."}
+      - id: vs-gold-needs-redundancy
+        title: Gold needs redundancy
+        when: {eq: [$input.service_class, gold]}
+        assert: {any: [{in: [ha-pair, $input.options]}, {is_set: $input.cluster}]}
+        code: REDUNDANCY_REQUIRED
+        message: "Gold commits to an availability and needs redundancy: select the high-availability pair or assign the server to an application cluster."
+        paths: [input.options, input.cluster, input.service_class]
 
 rules:
   - id: vs-system-disk-size
@@ -198,13 +210,6 @@ rules:
     with: {numerator: $input.ram, denominator: $input.vcpu, max: {param: max_ram_per_vcpu}}
     when: {le: [$input.ram, {qty: [256, GiB]}]}
     paths: [input.ram, input.vcpu]
-  - id: vs-gold-needs-backup
-    title: Gold requires a backup option
-    applies_to: {products: [virtual-server], when: {eq: [$input.service_class, gold]}}
-    assert: {intersects: [$input.options, [backup-basic, backup-extended]]}
-    code: BACKUP_REQUIRED
-    message: "The Gold class requires a backup option."
-    paths: [input.options, input.service_class]
   - id: vs-no-downsize-disks
     title: Disks cannot shrink
     applies_to: {products: [virtual-server], operations: [change]}
@@ -230,15 +235,6 @@ rules:
     code: CLUSTER_OS_MISMATCH
     message: "All members of the cluster '{input.cluster}' must use the same operating system."
     paths: [input.cluster, input.os_family]
-  - id: vs-cluster-size
-    title: A cluster has at most four members
-    scope: group
-    counts: group members including this one
-    applies_to: {products: [virtual-server], when: {is_set: $input.cluster}}
-    assert: {le: [{add: [{len: {members: {group: $input.cluster}}}, 1]}, 4]}
-    code: CLUSTER_TOO_LARGE
-    message: "The cluster '{input.cluster}' would have more than four members."
-    paths: [input.cluster]
   - id: burst-credit-limit
     title: Burst credit limit
     applies_to: {products: [virtual-server], when: {is_set: $input.forecast_egress}}

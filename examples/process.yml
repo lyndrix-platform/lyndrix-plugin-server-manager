@@ -1,3 +1,9 @@
+# Three operations, one workflow. Every operation walks its own path through
+# the workflow; a transition names the operations it belongs to.
+#
+#   create        draft → review → reserved → ordered → active
+#   change        (active) draft → review → active
+#   decommission  (active) draft → review → decommissioned
 operations:
   - id: create
     label: New server
@@ -10,6 +16,7 @@ operations:
     from_states: [active]
     purposes: [change]
     requires_existing: true
+    exports: [configuration-document]
   - id: decommission
     label: Decommission
     from_states: [active]
@@ -41,7 +48,7 @@ approval_types:
 
 workflows:
   - id: order-flow
-    label: Multi-stage order
+    label: Server life cycle
     initial: draft
     states:
       - {id: draft, label: Draft}
@@ -53,8 +60,10 @@ workflows:
         expires: {after: {amount: 10, unit: business_days, calendar: business}, to: draft}
       - {id: ordered, label: Ordered, editable: false, lifecycle_state: ordered}
       - {id: active, label: In operation, lifecycle_state: active}
+      - {id: decommissioned, label: Decommissioned, final: true, editable: false, lifecycle_state: decommissioned}
       - {id: cancelled, label: Cancelled, final: true, editable: false}
     transitions:
+      # ── every operation ────────────────────────────────────────────────────
       - id: submit
         label: Submit for review
         from: [draft]
@@ -67,8 +76,10 @@ workflows:
         from: [review, reserved]
         to: draft
         roles: [reviewer]
+      # ── new server ─────────────────────────────────────────────────────────
       - id: reserve
         label: Reserve capacity
+        operations: [create]
         from: [review]
         to: reserved
         roles: [reviewer]
@@ -76,6 +87,7 @@ workflows:
         recheck: true
       - id: order
         label: Place binding order
+        operations: [create]
         from: [reserved]
         to: ordered
         roles: [order-desk]
@@ -91,6 +103,7 @@ workflows:
           - {type: export, export: order-sheet}
       - id: go-live
         label: Confirm provisioning
+        operations: [create]
         from: [ordered]
         to: active
         roles: [order-desk]
@@ -98,14 +111,53 @@ workflows:
         actions:
           - {type: notify, message: "The server is in operation."}
       - id: cancel
-        label: Cancel
+        label: Cancel order
+        operations: [create]
         from: [draft, review, reserved]
         to: cancelled
         roles: [requester, order-desk]
+        confirm: "The order is cancelled and cannot be resumed."
+      # ── change of a server in operation ────────────────────────────────────
+      - id: apply-change
+        label: Approve and apply change
+        operations: [change]
+        from: [review]
+        to: active
+        roles: [reviewer]
+        requires: {evaluation: orderable, approvals: resolved}
+        recheck: true
+        actions:
+          - {type: emit_event, name: change_applied}
+          - {type: notify, message: "The change was applied."}
+      # ── decommissioning ────────────────────────────────────────────────────
+      - id: withdraw
+        label: Keep the server
+        operations: [decommission]
+        from: [draft, review]
+        to: active
+        roles: [requester, reviewer]
+      - id: confirm-decommission
+        label: Confirm decommissioning
+        operations: [decommission]
+        from: [review]
+        to: decommissioned
+        roles: [reviewer]
+        requires: {approvals: resolved}
+        record_events: [decommission_confirmed]
+        confirm: "The server is shut down and its data is deleted."
+        actions:
+          - {type: emit_event, name: server_decommissioned}
+          - {type: notify, message: "The server was decommissioned."}
     deadlines:
       # The delivery period starts with the confirmed order — never with the
-      # saved draft — and only counts while the budget release is on file.
+      # saved draft.
       - id: delivery
         label: Delivery period
         starts_on: order_confirmed
         duration: {amount: 10, unit: business_days, calendar: business}
+      # Relative to another event: data is deleted within 30 days after the
+      # decommissioning was confirmed.
+      - id: data-deletion
+        label: Data deletion
+        starts_on: decommission_confirmed
+        duration: {amount: 30, unit: days}

@@ -9277,6 +9277,18 @@
                   },
                   "type": "array"
                 },
+                "operations": {
+                  "description": "Operations whose path this transition belongs to; omit for every operation.",
+                  "items": {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+                    "type": [
+                      "string",
+                      "integer"
+                    ],
+                    "x-ref-section": "operations"
+                  },
+                  "type": "array"
+                },
                 "recheck": {
                   "description": "Re-evaluate against the current catalog and revisions right before the transition.",
                   "type": "boolean"

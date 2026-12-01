@@ -102,7 +102,7 @@ def test_workflow_roles_locks_and_stale_claims(svc):
             "server_manager:status_changed"} <= set(svc._ctx.topics())
     view = svc.workflow_view(server["id"], olga)
     assert view["events"]["order_confirmed"]["confirmed"] is True
-    assert [d["status"] for d in view["deadlines"]] == ["running"]
+    assert {d["id"]: d["status"] for d in view["deadlines"]} == {"delivery": "running", "data-deletion": "not_started"}
     actions = [h["action"] for h in svc.history(server["id"])]
     assert actions.count("transition") == 3 and "evidence_recorded" in actions and "created" in actions
 
@@ -117,7 +117,8 @@ def test_evidence_for_an_external_decision_needs_the_right_role(svc):
         svc.add_evidence(server["id"], "budget-release", "  ", actor("olga", "order-desk"))
 
 
-OVERSIZE = {**VALID_SERVER, "service_class": "gold", "vcpu": 32, "ram": "384 GiB", "options": ["backup-basic"]}
+# Gold needs redundancy: the server is a member of an application cluster.
+OVERSIZE = {**VALID_SERVER, "service_class": "gold", "vcpu": 32, "ram": "384 GiB", "cluster": "blue"}
 
 
 def test_approval_is_bound_to_the_approved_configuration(svc):
@@ -351,12 +352,12 @@ def test_records_from_before_2_0_get_a_configuration(monkeypatch):
         assert s.get(ServerRecord, old["id"]).config_schema == database.CONFIG_SCHEMA
 
 
-def test_product_without_options_round_trips(svc):
+def test_bundle_product_round_trips(svc):
     """What was stored evaluates the same when read back (no stray keys)."""
     alice = actor("alice", "requester")
     saved = svc.save_configuration({"product": "atlas-server", "values": {
         "name": "p-rack-01", "environment": "campus:prod", "platform": "atlas-1"}}, alice)
-    assert saved["evaluation"]["orderable"] is True and "options" not in saved["server"]["config"]
+    assert saved["evaluation"]["orderable"] is True and saved["server"]["config"].get("options", []) == []
     assert saved["server"]["config"]["total_cores"] == 48
     again = svc.evaluate_stored(saved["server"]["id"], alice)["evaluation"]
     assert again["orderable"] is True and again["revision"] == saved["evaluation"]["revision"]
@@ -366,11 +367,11 @@ def test_stored_selection_does_not_freeze_derived_options(svc):
     alice = actor("alice", "requester")
     gold = {**VALID_SERVER, "service_class": "gold", "options": ["backup-basic"]}
     saved = _save(svc, alice, gold)
-    assert saved["evaluation"]["derived"]["options"]["effective"] == ["monitoring", "backup-basic", "patch-service"]
+    assert saved["evaluation"]["derived"]["options"]["effective"] == ["backup-basic", "monitoring", "patch-service"]
     assert saved["server"]["config"]["options"] == ["backup-basic"]
     silver = svc.save_configuration({"values": {**gold, "service_class": "silver"}, "expected_revision": 1},
                                     alice, saved["server"]["id"])
-    assert silver["evaluation"]["derived"]["options"]["effective"] == ["monitoring", "backup-basic"]
+    assert silver["evaluation"]["derived"]["options"]["effective"] == ["backup-basic", "monitoring"]
 
 
 def test_change_of_a_server_in_operation_restarts_the_workflow(svc):

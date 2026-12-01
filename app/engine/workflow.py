@@ -62,12 +62,22 @@ def current_state(catalog: Catalog, workflow: Mapping[str, Any], instance: Mappi
 def transitions(catalog: Catalog, workflow: Mapping[str, Any], *, state: str, actor_roles: Iterable[str],
                 evaluation: Mapping[str, Any] | None, instance: Mapping[str, Any],
                 context: Mapping[str, Any], claimed: Mapping[str, Any] | None = None,
-                locale: str | None = None) -> list[dict]:
-    """Every transition leaving ``state`` with a verdict and the reasons against it."""
+                locale: str | None = None, operation: str | None = None) -> list[dict]:
+    """Every transition leaving ``state`` with a verdict and the reasons against it.
+
+    A transition restricted with ``operations`` belongs to the path of those
+    operations only: for any other operation it is not offered at all, so a
+    change or a decommissioning never shows the steps of a new order.
+    """
     roles = set(map(str, actor_roles))
+    operation = operation or (evaluation or {}).get("operation") or context.get("operation")
+    if operation is not None:
+        context = {**context, "operation": str(operation)}
     out = []
     for spec in workflow.get("transitions") or ():
         if str(state) not in map(str, spec["from"]):
+            continue
+        if spec.get("operations") and str(operation) not in map(str, spec["operations"]):
             continue
         reasons: list[dict] = []
         wanted = [str(r) for r in spec.get("roles") or ()]

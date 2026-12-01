@@ -5,7 +5,7 @@ tests:
     description: A complete, valid configuration is orderable and fully priced except for the event dependent discount.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input:
       name: p-web-01
       environment: "nimbus:prod"
@@ -26,22 +26,22 @@ tests:
       items: {compute: 4, memory: 16, storage: 240}
       items_exact: true
       price:
-        price_list: list-2025
-        completeness: partial            # the introductory discount has no confirmed start yet
+        price_list: list-2026
+        completeness: complete
         lines:
           setup: 150
           compute: 50
           memory: 48                     # 16 GiB in the first band at 3
           storage: 17.1                  # (240 - 50 included) / 100 = 1.9 units at 9
           backup: 6
-          introductory-discount: {status: unknown}
+          introductory-discount: {status: calculated}   # a new order is quoted with the discount
           gold-surcharge: null
 
   - id: missing-inputs-are-not-valid
     description: Nothing but a product — the result lists what is needed and is not orderable.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {}
     expect:
       orderable: false
@@ -68,7 +68,7 @@ tests:
   - id: undeclared-field-is-rejected
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-web-01, colour: blue}
     expect:
       orderable: false
@@ -78,7 +78,7 @@ tests:
   - id: memory-on-upper-bound
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 64 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect: {orderable: true, outcomes: {vs-memory-matrix: passed, vs-memory-per-vcpu: passed}}
@@ -86,7 +86,7 @@ tests:
   - id: memory-above-upper-bound
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 66 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -97,7 +97,7 @@ tests:
   - id: memory-below-lower-bound
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: pane, vcpu: 2, ram: 2 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -109,7 +109,7 @@ tests:
     description: 7 GiB lies inside the interval but not on its 2 GiB step.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 7 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -121,7 +121,7 @@ tests:
     description: 3 vCPU lies between allowed values but is not one of them.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 3, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -132,7 +132,7 @@ tests:
     description: Reef has no row for 16 vCPU — an explicit failure, not a silent pass.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: reef, vcpu: 16, ram: 64 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -145,7 +145,7 @@ tests:
     description: 0.0625 TiB is 64 GiB — the original unit is kept, comparisons convert.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 0.0625 TiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -156,7 +156,7 @@ tests:
   - id: incompatible-unit
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 vcpu,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -167,7 +167,7 @@ tests:
     description: 55 GiB are billed as 60 (10 GiB steps), 50 are included, the minimum charge applies.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 50, role: system}, {id: d, tier: standard, size: 10}]}
     expect:
@@ -179,7 +179,7 @@ tests:
     description: 128 GiB = 64 at 3 + 64 at 2.5.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 16, ram: 128 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -193,7 +193,7 @@ tests:
     context: {evaluation_date: 2025-12-31}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
-    expect: {orderable: true, price: {price_list: list-2025, lines: {compute: 25}}}
+    expect: {orderable: true, price: {price_list: list-2025, lines: {compute: 24}}}
 
   - id: first-day-of-current-price-list
     description: The window end is exclusive; from 1 January the following list applies. Sales are not interrupted.
@@ -202,7 +202,7 @@ tests:
     context: {evaluation_date: 2026-01-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
-    expect: {orderable: true, price: {price_list: list-2026, lines: {compute: 26}}}
+    expect: {orderable: true, price: {price_list: list-2026, lines: {compute: 25}}}
 
   - id: open-ended-window-stays-open
     description: A window without `until` has no end; the demo catalog is orderable on any later day.
@@ -260,12 +260,15 @@ tests:
       codes: {present: [EVALUATION_DATE_MISSING]}
 
   - id: event-relative-discount-applies
-    description: Two months after the confirmed provisioning the introductory discount applies.
+    description: A change two months after the confirmed provisioning still carries the introductory discount.
     product: virtual-server
-    operation: create
+    operation: change
+    existing: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
+               disks: [{id: sys, tier: standard, size: 50, role: system}]}
     context:
-      evaluation_date: 2025-08-10
-      events: {provisioning_completed: {at: 2025-06-15, confirmed: true}}
+      lifecycle_state: active
+      evaluation_date: 2026-08-10
+      events: {provisioning_completed: {at: 2026-06-15, confirmed: true}}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
             disks: [{id: sys, tier: standard, size: 50, role: system}]}
     expect:
@@ -278,10 +281,13 @@ tests:
 
   - id: event-relative-discount-over
     product: virtual-server
-    operation: create
+    operation: change
+    existing: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
+               disks: [{id: sys, tier: standard, size: 50, role: system}]}
     context:
-      evaluation_date: 2025-09-15        # the period ends on 15 September, exclusive
-      events: {provisioning_completed: {at: 2025-06-15, confirmed: true}}
+      lifecycle_state: active
+      evaluation_date: 2026-09-15        # the period ends on 15 September, exclusive
+      events: {provisioning_completed: {at: 2026-06-15, confirmed: true}}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
             disks: [{id: sys, tier: standard, size: 50, role: system}]}
     expect:
@@ -290,10 +296,13 @@ tests:
   - id: unconfirmed-event-is-no-basis
     description: A date that is not confirmed does not start a price period.
     product: virtual-server
-    operation: create
+    operation: change
+    existing: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
+               disks: [{id: sys, tier: standard, size: 50, role: system}]}
     context:
-      evaluation_date: 2025-08-10
-      events: {provisioning_completed: {at: 2025-06-15, confirmed: false}}
+      lifecycle_state: active
+      evaluation_date: 2026-08-10
+      events: {provisioning_completed: {at: 2026-06-15, confirmed: false}}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
             disks: [{id: sys, tier: standard, size: 50, role: system}]}
     expect:
@@ -303,7 +312,7 @@ tests:
   - id: declared-unknown-is-unresolved
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: {$state: unknown}, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -315,7 +324,7 @@ tests:
     description: The burst limit has two candidate values and no resolution.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB, forecast_egress: 500 GB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -329,7 +338,7 @@ tests:
     description: An entry without its required reference is reported; it does not vanish from sums.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}, {id: d2, size: 100}]}
     expect:
@@ -340,7 +349,7 @@ tests:
   - id: disk-with-unknown-tier
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: platinum, size: 40, role: system}]}
     expect:
@@ -350,7 +359,7 @@ tests:
   - id: disk-without-size-keeps-sum-open
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}, {id: d2, tier: fast}]}
     expect:
@@ -362,7 +371,7 @@ tests:
   - id: boot-disk-must-exist
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB, boot_disk: nope,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -373,7 +382,7 @@ tests:
     description: The system disk rule judges each disk on its own.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 10, role: system}, {id: d, tier: standard, size: 10}]}
     expect:
@@ -385,7 +394,7 @@ tests:
     description: Pane supports one storage tier; the rule declares that it counts distinct tiers.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: pane, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}, {id: d, tier: fast, size: 40}]}
     expect:
@@ -396,7 +405,7 @@ tests:
   - id: option-requires-and-excludes
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             options: [backup-basic, backup-extended],
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
@@ -408,7 +417,7 @@ tests:
     description: Gold adds managed patching; the HA pair doubles quantities and needs a confirmation.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
             options: [backup-extended, ha-pair],
             disks: [{id: sys, tier: standard, size: 50, role: system}]}
@@ -417,7 +426,7 @@ tests:
       variant: vs-premium
       options: [monitoring, backup-extended, ha-pair, patch-service]
       derived: {instances: 2}
-      items: {ha-partner: 1}
+      items: {ha-coordination: 1, compute: 8, memory: 32, storage: 100}
       codes: {present: [CONFIRMATION_REQUIRED]}
       price:
         lines:
@@ -428,7 +437,7 @@ tests:
   - id: confirmation-given
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01, confirmations: [derive-ha-partner]}
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
             options: [backup-extended, ha-pair],
             disks: [{id: sys, tier: standard, size: 50, role: system}]}
@@ -437,7 +446,7 @@ tests:
   - id: compatibility-matrix
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: reef, service_class: bronze, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -448,7 +457,7 @@ tests:
     description: A recommendation is reported but the order stays possible.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: web-01, environment: "nimbus:prod", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -460,7 +469,7 @@ tests:
     description: The key reference is only meaningful with encryption; a stale value is cleared, visibly.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB, encrypted: false,
             key_reference: old-key, disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -470,7 +479,7 @@ tests:
   - id: conditionally-required-field
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB, encrypted: true,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -481,19 +490,21 @@ tests:
   - id: targeted-exception-needs-approval
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context:
+      evaluation_date: 2026-06-01
+      groups: {blue: {members: [{id: 11, role: node, values: {os_family: tux, service_class: gold}}]}}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: gold, vcpu: 32, ram: 384 GiB,
-            options: [backup-basic], disks: [{id: sys, tier: standard, size: 40, role: system}]}
+            cluster: blue, disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
       orderable: false
-      outcomes: {"field:ram:domain": requires_approval}
+      outcomes: {"field:ram:domain": requires_approval, vs-gold-needs-redundancy: passed}
       approvals: {oversize-approval: none}
 
   - id: exception-does-not-open-other-combinations
     description: The same memory on Silver is simply not allowed — the exception is not a global limit.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: silver, vcpu: 32, ram: 384 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -505,7 +516,7 @@ tests:
   - id: change-cannot-shrink-disks
     product: virtual-server
     operation: change
-    context: {evaluation_date: 2025-06-01, lifecycle_state: active}
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
     existing: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
                disks: [{id: sys, tier: standard, size: 80, role: system}]}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 4, ram: 16 GiB,
@@ -517,7 +528,7 @@ tests:
   - id: change-needs-an-existing-state
     product: virtual-server
     operation: change
-    context: {evaluation_date: 2025-06-01, lifecycle_state: active}
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
     input: {name: p-a}
     expect:
       orderable: false
@@ -526,7 +537,7 @@ tests:
   - id: operation-not-allowed-in-state
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01, lifecycle_state: active}
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
     input: {name: p-a}
     expect:
       codes: {present: [OPERATION_NOT_ALLOWED_IN_STATE]}
@@ -536,13 +547,13 @@ tests:
     product: virtual-server
     operation: create
     context:
-      evaluation_date: 2025-06-01
-      groups: {blue: {members: [{id: 11, role: node, values: {os_family: pane}}]}}
+      evaluation_date: 2026-06-01
+      groups: {blue: {members: [{id: 11, role: node, values: {os_family: pane, service_class: silver}}]}}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB, cluster: blue,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
       orderable: false
-      outcomes: {vs-cluster-same-os: failed, vs-cluster-size: passed}
+      outcomes: {vs-cluster-same-os: failed, cluster-size: passed, cluster-same-class: passed}
       items: {"cluster-volume:blue": {status: new, scope: shared}}
       price: {lines: {cluster-volume: 30}}
 
@@ -550,8 +561,8 @@ tests:
     product: virtual-server
     operation: create
     context:
-      evaluation_date: 2025-06-01
-      groups: {blue: {members: [{id: 11, role: node, values: {os_family: tux}}]}}
+      evaluation_date: 2026-06-01
+      groups: {blue: {members: [{id: 11, role: node, values: {os_family: tux, service_class: silver}}]}}
       shared_existing: ["cluster-volume:blue"]
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB, cluster: blue,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
@@ -564,7 +575,7 @@ tests:
     description: The members of a group come from the system, never from the request.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB, cluster: green,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -575,7 +586,7 @@ tests:
   - id: bundle-fixes-values
     product: atlas-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1}
     expect:
       orderable: true
@@ -585,7 +596,7 @@ tests:
   - id: bundle-rejects-deviation
     product: atlas-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, cores_per_socket: 32}
     expect:
       orderable: false
@@ -595,7 +606,7 @@ tests:
     description: The total would be fine, the population per socket is not.
     product: atlas-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, dimm_size: 32, dimm_count: 12}
     expect:
       orderable: false
@@ -605,7 +616,7 @@ tests:
   - id: population-not-defined
     product: atlas-server
     operation: create
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-rack-01, environment: "campus:prod", platform: atlas-2, dimm_count: 12}
     expect:
       orderable: true
@@ -626,7 +637,7 @@ tests:
     product: virtual-server
     operation: create
     field: vcpu
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {name: p-a, environment: "nimbus:dev", os_family: reef, service_class: silver, ram: 16 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:
@@ -638,7 +649,7 @@ tests:
     product: virtual-server
     operation: create
     field: ram
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {os_family: tux, vcpu: 4}
     expect:
       available: [8, 16, 32, 64]
@@ -649,7 +660,7 @@ tests:
     product: virtual-server
     operation: create
     field: options
-    context: {evaluation_date: 2025-06-01}
+    context: {evaluation_date: 2026-06-01}
     input: {service_class: bronze, options: [backup-basic]}
     expect:
       unavailable: {backup-extended: [OPTION_EXCLUDES], ha-pair: [OPTION_UNAVAILABLE]}

@@ -217,10 +217,18 @@ def _run_workflow_test(engine: Any, test: Mapping[str, Any]) -> list[str]:
                                 "locked": [], "evidence": {}, **thaw(test.get("state") or {})}
     approvals: list[dict] = list(request["context"].get("approvals") or [])
     failures: list[str] = []
+    stored: dict | None = None
     for number, step in enumerate(test.get("steps") or (), start=1):
         at = step.get("at") or request["context"].get("evaluation_date")
         expect = step.get("expect") or {}
         label = f"step {number}"
+        if "operation" in step:
+            # A new operation on the stored configuration (for example a change
+            # of a server in operation) starts the workflow again; the values
+            # stored so far become the existing state the rules compare with.
+            request["existing"] = dict(stored) if stored is not None else dict(request["values"])
+            request["operation"] = str(step["operation"])
+            instance.update(state=str(workflow["initial"]), entered_at=at, locked=[], evidence={})
         if "input" in step:
             before = request["values"]
             request["values"] = {**before, **thaw(step["input"])}
@@ -239,6 +247,7 @@ def _run_workflow_test(engine: Any, test: Mapping[str, Any]) -> list[str]:
         if now["state"] != instance["state"]:
             instance.update(state=now["state"], entered_at=now["entered_at"])
         evaluation = engine.evaluate({**request, "context": context})
+        stored = to_plain(evaluation["values"])   # what a save would store: defaults and bundle values included
         if "approve" in step:
             grant = step["approve"]
             need = next((a for a in evaluation["approvals"] if a["type"] == str(grant["type"])), None)
@@ -262,6 +271,16 @@ def _run_workflow_test(engine: Any, test: Mapping[str, Any]) -> list[str]:
         if "transition" not in step:
             if "state" in expect and str(expect["state"]) != instance["state"]:
                 failures.append(f"{label}: state: expected {expect['state']}, got {instance['state']}")
+            if "offered" in expect:
+                offered_ids = sorted(t["id"] for t in wf.transitions(
+                    catalog, workflow, state=instance["state"], actor_roles=step.get("roles") or (),
+                    evaluation=evaluation, instance=instance, context=context, operation=request.get("operation")))
+                if offered_ids != sorted(map(str, expect["offered"])):
+                    failures.append(f"{label}: offered transitions: expected {sorted(map(str, expect['offered']))}, "
+                                    f"got {offered_ids}")
+            for key in ("orderable", "completeness"):
+                if key in expect and expect[key] != evaluation[key]:
+                    failures.append(f"{label}: {key}: expected {expect[key]}, got {evaluation[key]}")
             if "deadlines" in expect:
                 got = {d["id"]: d["status"] for d in wf.deadlines(catalog, workflow, instance, evaluation, context, at)}
                 if not _subset(dict(expect["deadlines"]), got):
@@ -269,7 +288,7 @@ def _run_workflow_test(engine: Any, test: Mapping[str, Any]) -> list[str]:
             continue
         offered = wf.transitions(catalog, workflow, state=instance["state"], actor_roles=step.get("roles") or (),
                                  evaluation=evaluation, instance=instance, context=context,
-                                 claimed=step.get("claimed"))
+                                 claimed=step.get("claimed"), operation=request.get("operation"))
         chosen = next((t for t in offered if t["id"] == str(step["transition"])), None)
         allowed = bool(chosen and chosen["allowed"])
         reasons = [r["code"] for r in chosen["reasons"]] if chosen else ["TRANSITION_NOT_AVAILABLE"]

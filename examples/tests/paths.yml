@@ -1,0 +1,416 @@
+# Every product path, played through once: what each service class includes
+# and presupposes, and the whole life of a server from the first draft over a
+# change to the decommissioning. All dates are fixed — a test never uses
+# "today". 1 June 2026 is a Monday.
+tests:
+  # ── service classes: virtual server ────────────────────────────────────────
+  - id: bronze-includes-nothing
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: t-batch-01, environment: "nimbus:dev", os_family: tux, service_class: bronze, vcpu: 2, ram: 8 GiB,
+            disks: [{id: sys, tier: standard, size: 40, role: system}]}
+    expect:
+      orderable: true
+      variant: vs-basic
+      options: []
+      price: {completeness: complete, lines: {monitoring: null, patch-service: null, backup: null, gold-surcharge: null}}
+
+  - id: bronze-pays-for-monitoring
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: t-batch-01, environment: "nimbus:dev", os_family: tux, service_class: bronze, vcpu: 2, ram: 8 GiB,
+            options: [monitoring, patch-service], disks: [{id: sys, tier: standard, size: 40, role: system}]}
+    expect:
+      orderable: true
+      price: {lines: {monitoring: 4, patch-service: 15}}
+
+  - id: bronze-has-no-ha-pair
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
+    input: {name: t-batch-01, environment: "nimbus:dev", os_family: tux, service_class: bronze, vcpu: 2, ram: 8 GiB,
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 40, role: system}]}
+    expect:
+      orderable: false
+      codes: {present: [OPTION_UNAVAILABLE]}
+
+  - id: silver-includes-monitoring
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            options: [patch-service], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: true
+      variant: vs-standard                # Silver is the default class
+      options: [patch-service, monitoring]
+      price: {lines: {monitoring: null, patch-service: 15}}
+
+  - id: silver-may-add-the-ha-pair
+    description: The HA pair is optional in Silver; every resource is ordered and charged twice.
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: true
+      derived: {instances: 2}
+      items: {compute: 8, memory: 32, storage: 100, ha-coordination: 1}
+      items_exact: true
+      price: {lines: {compute: 100, memory: 96, storage: 5, ha-coordination: 20, gold-surcharge: null}}
+
+  - id: gold-includes-services
+    description: Gold adds monitoring, managed patching and the basic backup; none of them is charged on its own.
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
+    input: {name: p-db-01, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: true
+      completeness: complete
+      variant: vs-premium
+      options: [ha-pair, monitoring, backup-basic, patch-service]
+      outcomes: {vs-gold-needs-redundancy: passed, gold-in-production: passed}
+      price:
+        lines:
+          compute: 100
+          memory: 96
+          gold-surcharge: 39.2            # 20 % of compute + memory
+          monitoring: null
+          patch-service: null
+          backup: null
+
+  - id: gold-needs-redundancy
+    description: Without HA pair or application cluster Gold cannot be ordered — nothing is added silently.
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-db-01, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
+            disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: false
+      outcomes: {vs-gold-needs-redundancy: failed}
+      codes: {present: [REDUNDANCY_REQUIRED]}
+
+  - id: gold-ha-pair-needs-confirmation
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-db-01, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: false
+      completeness: incomplete
+      codes: {present: [CONFIRMATION_REQUIRED], absent: [REDUNDANCY_REQUIRED]}
+
+  - id: gold-in-a-cluster-needs-no-ha-pair
+    product: virtual-server
+    operation: create
+    context:
+      evaluation_date: 2026-06-01
+      groups: {db: {members: [{id: 11, role: node, values: {os_family: tux, service_class: gold}}]}}
+    input: {name: p-db-02, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
+            cluster: db, disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: true
+      derived: {instances: 1}
+      outcomes: {vs-gold-needs-redundancy: passed, cluster-same-class: passed}
+
+  - id: cluster-member-cannot-add-the-ha-pair
+    description: High availability comes in one form per server.
+    product: virtual-server
+    operation: create
+    context:
+      evaluation_date: 2026-06-01
+      confirmations: [derive-ha-partner]
+      groups: {db: {members: [{id: 11, role: node, values: {os_family: tux, service_class: gold}}]}}
+    input: {name: p-db-02, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
+            cluster: db, options: [ha-pair], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: false
+      codes: {present: [OPTION_UNAVAILABLE]}
+
+  - id: cluster-members-share-the-class
+    product: virtual-server
+    operation: create
+    context:
+      evaluation_date: 2026-06-01
+      groups: {db: {members: [{id: 11, role: node, values: {os_family: tux, service_class: gold}}]}}
+    input: {name: p-db-02, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            cluster: db, disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: false
+      outcomes: {cluster-same-class: failed}
+
+  - id: gold-pays-the-difference-for-extended-backup
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
+    input: {name: p-db-01, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
+            options: [ha-pair, backup-extended], disks: [{id: sys, tier: standard, size: 200, role: system}]}
+    expect:
+      orderable: true
+      options: [ha-pair, backup-extended, monitoring, patch-service]     # the basic backup is replaced
+      price: {lines: {backup: 7}}         # 200 GiB at 3.5 per 100 GiB; Silver would pay 6
+
+  - id: gold-outside-production-is-only-a-hint
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
+    input: {name: d-db-01, environment: "nimbus:dev", os_family: tux, service_class: gold, vcpu: 4, ram: 16 GiB,
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: true
+      codes: {present: [GOLD_OUTSIDE_PRODUCTION]}
+
+  - id: hardening-needs-patching
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            options: [hardening], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: false
+      codes: {present: [OPTION_COUPLED]}
+
+  # ── service classes: Atlas rack server ─────────────────────────────────────
+  - id: atlas-silver-is-the-default
+    product: atlas-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1}
+    expect:
+      orderable: true
+      completeness: complete
+      variant: atlas-1-compute
+      options: [monitoring]
+      items: {chassis: 1, cores: 48, modules: 8}
+      items_exact: true
+      price:
+        price_list: list-atlas
+        completeness: complete
+        lines: {chassis: 4200, modules: 1440, hardware-support: 95}
+        totals: {one_time: 5640, "recurring:month": 95}
+
+  - id: atlas-is-not-offered-in-bronze
+    product: atlas-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, service_class: bronze}
+    expect:
+      orderable: false
+      codes: {present: [INCOMPATIBLE_COMBINATION]}
+
+  - id: atlas-has-no-ha-pair
+    product: atlas-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, options: [ha-pair]}
+    expect:
+      orderable: false
+      codes: {present: [OPTION_NOT_OFFERED]}
+
+  - id: atlas-gold-needs-a-cluster
+    product: atlas-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-2, service_class: gold}
+    expect:
+      orderable: false
+      outcomes: {atlas-gold-needs-cluster: failed}
+      codes: {present: [REDUNDANCY_REQUIRED]}
+
+  - id: atlas-gold-in-a-cluster
+    product: atlas-server
+    operation: create
+    context:
+      evaluation_date: 2026-06-01
+      groups: {rack: {members: [{id: 21, role: node, values: {service_class: gold}}]}}
+    input: {name: p-rack-02, environment: "campus:prod", platform: atlas-2, service_class: gold, cluster: rack}
+    expect:
+      orderable: true
+      variant: atlas-2-memory
+      options: [monitoring, patch-service]
+      price: {lines: {chassis: 6800, modules: 4680, hardware-support: 190, patch-service: null, cluster-volume: 30}}
+
+  - id: atlas-change-charges-added-modules-only
+    product: atlas-server
+    operation: change
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
+    existing: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, dimm_size: 32, dimm_count: 8}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, dimm_size: 32, dimm_count: 16}
+    expect:
+      orderable: true
+      price: {lines: {chassis: null, modules: 1440}}
+
+  - id: atlas-change-cannot-remove-modules
+    product: atlas-server
+    operation: change
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
+    existing: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, dimm_size: 32, dimm_count: 8}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, dimm_size: 32, dimm_count: 4}
+    expect:
+      orderable: false
+      outcomes: {atlas-memory-only-grows: failed}
+
+  # ── orderable on any day ───────────────────────────────────────────────────
+  - id: virtual-server-orderable-long-after-the-tests
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: "2029-11-20T09:30:00"}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect: {orderable: true, completeness: complete, price: {price_list: list-2026, completeness: complete}}
+
+  - id: atlas-orderable-long-after-the-tests
+    product: atlas-server
+    operation: create
+    context: {evaluation_date: "2029-11-20T09:30:00"}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1}
+    expect: {orderable: true, completeness: complete, price: {price_list: list-atlas, completeness: complete}}
+
+  - id: decommissioning-has-no-price
+    product: virtual-server
+    operation: decommission
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
+    existing: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+               disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    expect:
+      orderable: false                    # until the data deletion is acknowledged
+      approvals: {decommission-ack: none}
+
+  # ── life cycle: virtual server ─────────────────────────────────────────────
+  - id: virtual-server-life-cycle
+    kind: workflow
+    description: New order, change in operation and decommissioning of one Silver server.
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB, cost_center: CC-4711,
+            disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    steps:
+      # New server: only the order path is offered.
+      - {expect: {state: draft, orderable: true, offered: [submit, cancel]}}
+      - {transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {expect: {offered: [reject, reserve, cancel]}}
+      - {transition: reserve, roles: [reviewer], expect: {allowed: true, state: reserved}}
+      - {transition: order, roles: [order-desk], expect: {allowed: false, reasons: [EVIDENCE_REQUIRED]}}
+      - {evidence: {budget-release: "DOC-2026-0101"}, transition: order, roles: [order-desk],
+         expect: {allowed: true, state: ordered, actions: [emit_event, export]}}
+      - {at: 2026-06-03, expect: {deadlines: {delivery: running}, offered: [go-live]}}
+      - {at: 2026-06-08, transition: go-live, roles: [order-desk], expect: {allowed: true, state: active, actions: [notify]}}
+      # Change in operation: more memory. The order steps are not offered again.
+      - {at: 2026-09-01, operation: change, input: {ram: 32 GiB}, expect: {state: draft, orderable: true, offered: [submit]}}
+      - {at: 2026-09-01, transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {at: 2026-09-01, expect: {offered: [reject, apply-change]}}
+      - {at: 2026-09-01, transition: apply-change, roles: [requester], expect: {allowed: false, reasons: [ROLE_REQUIRED]}}
+      - {at: 2026-09-02, transition: apply-change, roles: [reviewer], expect: {allowed: true, state: active, actions: [emit_event, notify]}}
+      # Decommissioning: acknowledged by the requester, confirmed by the reviewer.
+      - {at: 2027-03-01, operation: decommission, expect: {state: draft, offered: [submit, withdraw]}}
+      - {at: 2027-03-01, transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {at: 2027-03-01, transition: confirm-decommission, roles: [reviewer], expect: {allowed: false, reasons: [APPROVAL_PENDING]}}
+      - {at: 2027-03-01, approve: {type: decommission-ack, roles: [requester], actor: requester}, expect: {granted: true}}
+      - {at: 2027-03-02, transition: confirm-decommission, roles: [reviewer],
+         expect: {allowed: true, state: decommissioned, actions: [emit_event, notify]}}
+      - {at: 2027-03-10, expect: {state: decommissioned, offered: [], deadlines: {data-deletion: running}}}
+      - {at: 2027-04-05, expect: {deadlines: {data-deletion: overdue}}}
+
+  - id: virtual-server-change-is-checked
+    kind: workflow
+    description: A change is judged against the server in operation — disks cannot shrink, the OS stays.
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, lifecycle_state: active}
+    state: {state: active}
+    input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
+            disks: [{id: sys, tier: standard, size: 50, role: system}, {id: data, tier: fast, size: 200}]}
+    steps:
+      - {operation: change, input: {os_family: pane}, expect: {state: draft, orderable: false}}
+      - {input: {os_family: tux, disks: [{id: sys, tier: standard, size: 50, role: system}]}, expect: {orderable: false}}
+      - {input: {disks: [{id: sys, tier: standard, size: 50, role: system}, {id: data, tier: fast, size: 400}]},
+         expect: {orderable: true}}
+      - {transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {transition: apply-change, roles: [reviewer], expect: {allowed: true, state: active}}
+
+  - id: gold-ha-pair-life-cycle
+    kind: workflow
+    description: Gold with HA pair — the cost confirmation is needed before the request can be submitted.
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01, confirmations: [derive-ha-partner]}
+    input: {name: p-db-01, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 8, ram: 32 GiB,
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 50, role: system}, {id: data, tier: fast, size: 200}]}
+    steps:
+      - {expect: {state: draft, orderable: true}}
+      - {transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {transition: reserve, roles: [reviewer], expect: {allowed: true, state: reserved}}
+      - {evidence: {budget-release: "DOC-2026-0102"}, transition: order, roles: [order-desk], expect: {allowed: true, state: ordered}}
+      - {at: 2026-06-10, transition: go-live, roles: [order-desk], expect: {allowed: true, state: active}}
+      # Downgrading to Silver is a normal change; dropping the HA pair on Gold is not possible.
+      - {at: 2026-10-01, operation: change, input: {options: []}, expect: {state: draft, orderable: false}}
+      - {at: 2026-10-01, transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {at: 2026-10-01, transition: apply-change, roles: [reviewer], expect: {allowed: false, reasons: [NOT_ORDERABLE]}}
+      - {at: 2026-10-01, transition: reject, roles: [reviewer], expect: {allowed: true, state: draft}}
+      - {at: 2026-10-02, input: {service_class: silver}, expect: {orderable: true}}
+      - {at: 2026-10-02, transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {at: 2026-10-02, transition: apply-change, roles: [reviewer], expect: {allowed: true, state: active}}
+
+  - id: gold-without-confirmation-cannot-be-submitted
+    kind: workflow
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-db-01, environment: "nimbus:prod", os_family: tux, service_class: gold, vcpu: 8, ram: 32 GiB,
+            options: [ha-pair], disks: [{id: sys, tier: standard, size: 50, role: system}]}
+    steps:
+      - {transition: submit, roles: [requester], expect: {allowed: false, reasons: [EVALUATION_INCOMPLETE]}}
+
+  - id: new-order-can-be-cancelled
+    kind: workflow
+    product: virtual-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: t-batch-01, environment: "nimbus:dev", os_family: tux, service_class: bronze, vcpu: 2, ram: 8 GiB,
+            disks: [{id: sys, tier: standard, size: 40, role: system}]}
+    steps:
+      - {transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {transition: cancel, roles: [requester], expect: {allowed: true, state: cancelled}}
+      - {expect: {offered: []}}
+
+  # ── life cycle: Atlas rack server ──────────────────────────────────────────
+  - id: atlas-server-life-cycle
+    kind: workflow
+    description: Order of a bundle, memory upgrade in operation, a withdrawn and a confirmed decommissioning.
+    product: atlas-server
+    operation: create
+    context: {evaluation_date: 2026-06-01}
+    input: {name: p-rack-01, environment: "campus:prod", platform: atlas-1, cost_center: CC-4711}
+    steps:
+      - {expect: {state: draft, orderable: true, offered: [submit, cancel]}}
+      - {transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {transition: reserve, roles: [reviewer], expect: {allowed: true, state: reserved}}
+      - {evidence: {budget-release: "DOC-2026-0103"}, transition: order, roles: [order-desk], expect: {allowed: true, state: ordered}}
+      - {at: 2026-06-12, expect: {deadlines: {delivery: running}}}
+      - {at: 2026-06-16, expect: {deadlines: {delivery: overdue}}}      # 10 business days after 1 June
+      - {at: 2026-06-17, transition: go-live, roles: [order-desk], expect: {allowed: true, state: active}}
+      # Memory upgrade: 8 → 16 modules.
+      - {at: 2026-11-02, operation: change, input: {dimm_count: 4}, expect: {state: draft, orderable: false}}
+      - {at: 2026-11-02, input: {dimm_count: 16}, expect: {orderable: true, offered: [submit]}}
+      - {at: 2026-11-02, transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {at: 2026-11-03, transition: apply-change, roles: [reviewer], expect: {allowed: true, state: active}}
+      # A decommissioning request that is withdrawn again.
+      - {at: 2027-02-01, operation: decommission, expect: {state: draft, offered: [submit, withdraw]}}
+      - {at: 2027-02-01, transition: withdraw, roles: [requester], expect: {allowed: true, state: active}}
+      # … and the one that is carried out.
+      - {at: 2027-05-03, operation: decommission, expect: {state: draft}}
+      - {at: 2027-05-03, approve: {type: decommission-ack, roles: [requester], actor: requester}, expect: {granted: true}}
+      - {at: 2027-05-03, transition: submit, roles: [requester], expect: {allowed: true, state: review}}
+      - {at: 2027-05-04, transition: confirm-decommission, roles: [order-desk], expect: {allowed: false, reasons: [ROLE_REQUIRED]}}
+      - {at: 2027-05-04, transition: confirm-decommission, roles: [reviewer], expect: {allowed: true, state: decommissioned}}
+      - {at: 2027-05-04, expect: {offered: [], deadlines: {data-deletion: running}}}
