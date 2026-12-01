@@ -11,6 +11,8 @@ templates:
       code: WRONG_PREFIX
       message: "The name must start with '{args.prefix}'."
 
+# Rules that hold for every server product. Product specific rules live next to
+# the product.
 rules:
   - id: name-prefix-in-production
     title: Production names carry the prefix "p-"
@@ -19,41 +21,103 @@ rules:
     use: label-prefix
     with: {value: $input.name, prefix: "p-"}
     paths: [input.name]
+  - id: gold-in-production
+    title: Gold is meant for production
+    kind: recommendation
+    applies_to: {when: {eq: [$input.service_class, gold]}}
+    assert: {ends_with: [$input.environment, ":prod"]}
+    code: GOLD_OUTSIDE_PRODUCTION
+    message: "Gold with its committed availability is meant for production; Silver is usually enough here."
+    paths: [input.service_class, input.environment]
+  - id: cluster-same-class
+    title: Cluster members share the service class
+    scope: group
+    applies_to: {when: {is_set: $input.cluster}}
+    assert:
+      every:
+        over: {members: {group: $input.cluster}}
+        as: member
+        satisfy: {eq: [$member.values.service_class, $input.service_class]}
+    code: CLUSTER_CLASS_MISMATCH
+    message: "All members of the cluster '{input.cluster}' must use the same service class."
+    paths: [input.cluster, input.service_class]
+  - id: cluster-size
+    title: A cluster has at most four members
+    scope: group
+    counts: group members including this one
+    applies_to: {when: {is_set: $input.cluster}}
+    assert: {le: [{add: [{len: {members: {group: $input.cluster}}}, 1]}, 4]}
+    code: CLUSTER_TOO_LARGE
+    message: "The cluster '{input.cluster}' would have more than four members."
+    paths: [input.cluster]
 
 derivations:
-  - id: derive-storage-summary
+  # ── what a service class includes ──────────────────────────────────────────
+  # Included services are added to the effective options; the price lists
+  # charge them only where the class does not include them.
+  - id: derive-class-monitoring
+    when: {in: [$input.service_class, [silver, gold]]}
+    options: {add: [monitoring]}
+    relevance: [service]
+  - id: derive-gold-patching
+    when: {eq: [$input.service_class, gold]}
+    options: {add: [patch-service]}
+    relevance: [service]
+  # The extended backup replaces the basic one, so it is only added when the
+  # user did not choose the extended backup.
+  - id: derive-gold-backup
     applies_to: {products: [virtual-server]}
+    when: {all: [{eq: [$input.service_class, gold]}, {not: {in: [backup-extended, $input.options]}}]}
+    options: {add: [backup-basic]}
+    relevance: [service]
+
+  # ── virtual server ─────────────────────────────────────────────────────────
+  # Order items exist for a new order and a change; a decommissioning orders
+  # nothing.
+  # The HA pair is a second, identical instance: every resource of the server
+  # is ordered and priced twice. This costs money, so it is never added
+  # silently — the user confirms it.
+  - id: derive-ha-partner
+    applies_to: {products: [virtual-server], operations: [create, change]}
+    when: {in: [ha-pair, $input.options]}
+    set: {instances: 2}
+    items:
+      - {key: "ha-coordination", sku: "NB-HA", label: HA pair coordination (second failure domain), quantity: 1}
+    relevance: [cost]
+    confirm:
+      message: "The HA pair runs a second instance: compute, memory and storage are ordered and charged twice. Please confirm."
+      required: true
+  - id: derive-single-instance
+    applies_to: {products: [virtual-server], operations: [create, change]}
+    when: {not: {in: [ha-pair, $input.options]}}
+    set: {instances: 1}
+  - id: derive-storage-summary
+    applies_to: {products: [virtual-server], operations: [create, change]}
     set:
       storage_total: {def: total_disk_capacity}
       storage_tiers: {def: disk_tiers}
   - id: derive-compute-items
-    applies_to: {products: [virtual-server]}
+    applies_to: {products: [virtual-server], operations: [create, change]}
     items:
-      - {key: "compute", sku: "NB-CPU", label: vCPU, quantity: $input.vcpu, unit: vcpu}
-      - {key: "memory", sku: "NB-RAM", label: Memory, quantity: {magnitude: {value: $input.ram, unit: GiB}}, unit: GiB}
-      - {key: "storage", sku: "NB-STO", label: Storage, quantity: {magnitude: {value: $derived.storage_total, unit: GiB}}, unit: GiB}
-  - id: derive-ha-partner
-    applies_to: {products: [virtual-server]}
-    when: {in: [ha-pair, $input.options]}
-    set: {instances: 2}
+      - {key: "compute", sku: "NB-CPU", label: vCPU, quantity: {mul: [$input.vcpu, $derived.instances]}, unit: vcpu}
+      - {key: "memory", sku: "NB-RAM", label: Memory, unit: GiB,
+         quantity: {mul: [{magnitude: {value: $input.ram, unit: GiB}}, $derived.instances]}}
+      - {key: "storage", sku: "NB-STO", label: Storage, unit: GiB,
+         quantity: {mul: [{magnitude: {value: $derived.storage_total, unit: GiB}}, $derived.instances]}}
+
+  # ── Atlas rack server ──────────────────────────────────────────────────────
+  - id: derive-atlas-items
+    applies_to: {products: [atlas-server], operations: [create, change]}
     items:
-      - {key: "ha-partner", sku: "NB-HA", label: Second instance (HA partner), quantity: 1}
-    relevance: [cost]
-    confirm:
-      message: "The HA pair doubles compute, memory and storage costs. Please confirm."
-      required: true
-  - id: derive-single-instance
-    applies_to: {products: [virtual-server]}
-    when: {not: {in: [ha-pair, $input.options]}}
-    set: {instances: 1}
-  - id: derive-gold-monitoring
-    applies_to: {products: [virtual-server]}
-    when: {eq: [$input.service_class, gold]}
-    options: {add: [patch-service]}
-    relevance: [service]
-  # A shared resource: ordered once per cluster, not once per member.
+      - {key: "chassis", sku: "NB-ATL", label: Atlas chassis, quantity: 1, attrs: {platform: $input.platform}}
+      - {key: "cores", sku: "NB-ATL-CPU", label: Processor cores, quantity: $input.total_cores, unit: core}
+      - {key: "modules", sku: "NB-ATL-MEM", label: Memory modules, quantity: $input.dimm_count,
+         attrs: {module_size_gib: $input.dimm_size}}
+
+  # ── shared resources ───────────────────────────────────────────────────────
+  # Ordered once per cluster, not once per member.
   - id: derive-cluster-volume
-    applies_to: {products: [virtual-server]}
+    applies_to: {operations: [create, change]}
     when: {is_set: $input.cluster}
     items:
       - key: "cluster-volume:{input.cluster}"

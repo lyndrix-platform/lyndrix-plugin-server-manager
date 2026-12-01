@@ -247,12 +247,14 @@
     "due": "fällig {{at}}",
     "evidence": "Nachweise",
     "evidenceName": "Name",
+    "evidenceAsked": "Im Ablauf verlangt:",
     "evidencePlaceholder": "Belegnummer, Ticket, Link …",
     "evidenceReference": "Nachweis-Referenz",
     "evidenceRequired": "Nachweis erforderlich",
     "expiredFrom": "nach Ablauf aus {{state}} zurückgefallen",
     "expires": "läuft ab {{at}}",
     "final": "Endzustand — keine weiteren Übergänge.",
+    "resting": "Kein Schritt offen. Für eine Änderung oder den Rückbau „Konfiguration bearbeiten“ wählen und dort die Operation auswählen.",
     "grant": "Erteilen",
     "locked": "Gesperrte Felder:",
     "noEvidence": "Keine Nachweise hinterlegt.",
@@ -287,6 +289,8 @@
     "running": "läuft",
     "paused": "pausiert",
     "overdue": "überfällig",
+    "met": "eingehalten",
+    "missed": "verfehlt",
     "unknown": "unbekannt"
   },
   "itemStatus": {
@@ -337,7 +341,7 @@
     "service": "Service"
   },
   "scope": {
-    "instance": "pro Instanz",
+    "instance": "dieser Server",
     "member": "pro Mitglied",
     "shared": "gemeinsam",
     "order": "pro Bestellung"

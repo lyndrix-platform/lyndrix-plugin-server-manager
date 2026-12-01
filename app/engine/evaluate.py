@@ -15,6 +15,7 @@ only come from ``context``.
 """
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any, Iterable, Mapping
 
 from .diagnostics import EvalError
@@ -29,7 +30,7 @@ from .pricing import calculate_price
 from .rules import (
     RuleRunner, approval_fingerprint, fingerprint, match_approval, text_of,
 )
-from .timecalc import parse_instant, window_contains
+from .timecalc import compare, parse_instant, resolve_bound, window_contains
 from .values import Gap, is_gap, to_plain
 
 OPTIONS_FIELD = "options"
@@ -45,6 +46,52 @@ DEFAULT_WIDGETS = {
 def _concerns(paths: Iterable[str], field: str) -> bool:
     prefix = f"input.{field}"
     return any(p == prefix or p.startswith(prefix + ".") or p.startswith(prefix + "[") for p in paths)
+
+
+def _instant_text(value: Any) -> str:
+    """A date without a pointless midnight; a time of day only when there is one."""
+    if isinstance(value, dt.datetime):
+        if (value.hour, value.minute, value.second) == (0, 0, 0):
+            return value.date().isoformat()
+        return value.replace(microsecond=0).isoformat(sep=" ")
+    return str(to_plain(value))
+
+
+def describe_closed_window(window: Mapping[str, Any], purpose: str, at: Any, events: Mapping[str, Any] | None,
+                           calendars: Mapping[str, Any]) -> tuple[str, dict]:
+    """Message and period for an instant outside ``window``.
+
+    The message names the period so that the reader sees *when* the product is
+    available, not only that it is not available now.
+    """
+    start = resolve_bound(window.get("from"), events, calendars)
+    end = resolve_bound(window.get("until"), events, calendars)
+    known_start = start if start is not None and not is_gap(start) else None
+    known_end = end if end is not None and not is_gap(end) else None
+    name = f"'{window['id']}'"
+    if window.get("label"):
+        name = f"{name} ({text_of(window['label'])})"
+    end_note = "end inclusive" if window.get("until_inclusive", False) else "end exclusive"
+    before = False
+    if known_start is not None:
+        order = compare(at, known_start)
+        before = order < 0 or (order == 0 and not window.get("from_inclusive", True))
+    if before:
+        detail = f"it opens on {_instant_text(known_start)}"
+        if known_end is not None:
+            detail += f" and runs until {_instant_text(known_end)} ({end_note})"
+    elif known_end is not None:
+        detail = f"it ended on {_instant_text(known_end)} ({end_note})"
+        if known_start is not None:
+            detail = f"it ran from {_instant_text(known_start)} until {_instant_text(known_end)} ({end_note})"
+    else:
+        detail = "its period cannot be determined"
+    message = f"Not available for '{purpose}' on {_instant_text(at)}: window {name} — {detail}."
+    period = {"id": str(window["id"]),
+              "from": to_plain(known_start) if known_start is not None else None,
+              "until": to_plain(known_end) if known_end is not None else None,
+              "until_inclusive": bool(window.get("until_inclusive", False))}
+    return message, period
 
 
 class _Run:
@@ -432,6 +479,11 @@ class _Run:
             offered |= {str(o) for o in group["options"]}
         offered -= {str(o) for o in spec.get("excluded") or ()}
         ok = True
+
+        def named(other_id: str) -> str:
+            """An option in the words of the catalog, not as its id."""
+            return text_of((catalog.get("options", other_id) or {}).get("label"), runner.locale) or other_id
+
         for option_id in effective:
             option = catalog.get("options", option_id)
             if option is None:
@@ -462,20 +514,20 @@ class _Run:
                 if needed not in effective:
                     ok = False
                     self.add(f"option:{option_id}:requires:{needed}", "option", "failed", code="OPTION_REQUIRES",
-                             paths=[path], message=f"{name} requires the option '{needed}'.",
-                             suggestions=[{"path": path, "add": needed, "message": f"Add '{needed}'."}])
+                             paths=[path], message=f"{name} requires the option '{named(needed)}'.",
+                             suggestions=[{"path": path, "add": needed, "message": f"Add '{named(needed)}'."}])
             for other in map(str, option.get("excludes") or ()):
                 if other in effective:
                     ok = False
                     self.add(f"option:{option_id}:excludes:{other}", "option", "failed", code="OPTION_EXCLUDES",
-                             paths=[path], message=f"{name} cannot be combined with '{other}'.",
-                             suggestions=[{"path": path, "remove": other, "message": f"Remove '{other}'."}])
+                             paths=[path], message=f"{name} cannot be combined with '{named(other)}'.",
+                             suggestions=[{"path": path, "remove": other, "message": f"Remove '{named(other)}'."}])
             for partner in map(str, option.get("coupled_with") or ()):
                 if partner not in effective:
                     ok = False
                     self.add(f"option:{option_id}:coupled:{partner}", "option", "failed", code="OPTION_COUPLED",
-                             paths=[path], message=f"{name} can only be selected together with '{partner}'.",
-                             suggestions=[{"path": path, "add": partner, "message": f"Add '{partner}'."}])
+                             paths=[path], message=f"{name} can only be selected together with '{named(partner)}'.",
+                             suggestions=[{"path": path, "add": partner, "message": f"Add '{named(partner)}'."}])
             before = set((self.existing or {}).get(OPTIONS_FIELD) or ())
             for replaced in map(str, option.get("replaces") or ()):
                 if replaced in before and option_id not in before:
@@ -484,8 +536,8 @@ class _Run:
                     if replaced in effective:
                         ok = False
                         self.add(f"option:{option_id}:replaces:{replaced}", "option", "failed", code="OPTION_REPLACES",
-                                 paths=[path], message=f"{name} replaces '{replaced}'; both cannot stay selected.",
-                                 suggestions=[{"path": path, "remove": replaced, "message": f"Remove '{replaced}'."}])
+                                 paths=[path], message=f"{name} replaces '{named(replaced)}'; both cannot stay selected.",
+                                 suggestions=[{"path": path, "remove": replaced, "message": f"Remove '{named(replaced)}'."}])
         for group in groups:
             members = [str(o) for o in group["options"]]
             count = sum(1 for o in members if o in effective)
@@ -543,12 +595,17 @@ class _Run:
             elif inside:
                 self.add(check_id, "window", "passed", code="WITHIN_WINDOW", scope="order")
             else:
-                self.add(check_id, "window", "failed", code="OUTSIDE_WINDOW", scope="order",
-                         message=f"Not available for '{entry['purpose']}' on {to_plain(at)} (window '{entry['window']}').")
+                window = runner.services.window(str(entry["window"]))
+                message, period = describe_closed_window(window, str(entry["purpose"]), at, runner.services.events,
+                                                         runner.services.calendars)
+                self.add(check_id, "window", "failed", code="OUTSIDE_WINDOW", scope="order", message=message,
+                         window=period)
         for approval in operation.get("approvals") or ():
             result = runner.result(f"operation:{operation['id']}:approval:{approval}", "operation", "requires_approval",
                                    severity="info", code="OPERATION_APPROVAL", scope="order",
-                                   message=f"This operation needs the approval '{approval}'.")
+                                   message="This operation needs the approval '%s'." % (
+                                       text_of((self.catalog.get("approval_types", approval) or {}).get("label"),
+                                               runner.locale) or approval))
             result["approval"] = {"type": str(approval), "subject": f"operation:{operation['id']}"}
             self.checks.append(result)
 
@@ -641,8 +698,21 @@ class _Run:
             # options are recomputed on every evaluation (see derived.options).
             values[OPTIONS_FIELD] = list(self.options["selected"])
         objects = {}
-        for role, ids in ((self.product or {}).get("objects") or {}).items():
-            objects[role] = [to_plain(runner.services.lookup("objects", str(i))) for i in ids]
+        for role, entries in ((self.product or {}).get("objects") or {}).items():
+            chosen = []
+            for entry in entries:
+                if isinstance(entry, Mapping):
+                    # Assigned on a condition, e.g. the service level of the chosen class.
+                    try:
+                        verdict = runner.condition(entry.get("when"), {})
+                    except EvalError as exc:
+                        runner.error(f"objects:{role}:{entry['id']}", exc)
+                        continue
+                    if not is_gap(verdict) and not verdict:
+                        continue
+                    entry = entry["id"]
+                chosen.append(to_plain(runner.services.lookup("objects", str(entry))))
+            objects[role] = chosen
         summary = {outcome: outcomes.count(outcome) for outcome in sorted(set(outcomes))}
         return {
             "catalog": catalog.describe(),
@@ -846,17 +916,37 @@ class Engine:
         values = dict(request.get("values") or {})
         multi = field_id == OPTIONS_FIELD or (field is not None and field["type"] in ("list", "set"))
         current = list(values.get(field_id) or ()) if multi else None
+        def failing(selection: list) -> set[str]:
+            key = tuple(selection)
+            if key not in known:
+                known[key] = {c["id"] for c in self.evaluate(
+                    {**request, "values": {**values, field_id: selection}}, price=False, focus=field_id)["checks"]
+                    if c["outcome"] == "failed" and c["effect"] == "block"}
+            return known[key]
+
+        known: dict[tuple, set[str]] = {}
         for candidate in candidates:
             if multi:
                 trial_value = current if candidate["id"] in current else current + [candidate["id"]]
+                # A member of a selection is judged by what it adds: a check
+                # that fails with and without it is not a reason against it.
+                unrelated = failing([v for v in current if v != candidate["id"]])
             else:
                 trial_value = candidate["id"]
+                unrelated = set()
             trial = self.evaluate({**request, "values": {**values, field_id: trial_value}}, price=False, focus=field_id)
             reasons, undetermined, approval = [], [], False
             for check in trial["checks"]:
-                if not _concerns(check["paths"], field_id) and check["source"] not in ("rule",):
+                named = _concerns(check["paths"], field_id)
+                if not named and check["source"] not in ("rule",):
+                    continue
+                if check["id"] in unrelated:
                     continue
                 if check["outcome"] == "failed" and check["effect"] == "block":
+                    if not named and check["paths"]:
+                        # A rule that names its paths states what it is a
+                        # requirement on; a field it merely reads stays free.
+                        continue
                     reasons.append({"code": check["code"], "message": check["message"], "check": check["id"],
                                     "suggestions": check.get("suggestions") or []})
                 elif check["outcome"] == "requires_approval":
@@ -924,10 +1014,20 @@ class Engine:
         assert run.runner is not None
         runner = run.runner
         by_path: dict[str, list[dict]] = {}
+        # A rule or derivation that waits for input is not a second message at
+        # every field it reads: an empty required field already says so itself.
+        # Such a check is shown only at a missing field that has no message of
+        # its own; the review lists all open points in any case.
+        asked = {p for c in evaluation["checks"] if c["source"] == "field" and c["outcome"] == "needs_input"
+                 for p in c["paths"]}
         for check in evaluation["checks"]:
             if check["outcome"] in ("passed", "not_applicable"):
                 continue
-            for path in check["paths"]:
+            paths = check["paths"]
+            if check["outcome"] == "needs_input" and check["source"] in ("rule", "derivation"):
+                missing = {m["path"] for m in check.get("missing") or ()}
+                paths = [p for p in paths if not p.startswith("input.") or (p in missing and p not in asked)]
+            for path in paths:
                 by_path.setdefault(path, []).append(
                     {k: check[k] for k in ("id", "outcome", "severity", "effect", "code", "message")})
 

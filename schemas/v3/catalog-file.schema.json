@@ -5135,15 +5135,38 @@
           "objects": {
             "additionalProperties": {
               "items": {
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
-                "type": [
-                  "string",
-                  "integer"
+                "anyOf": [
+                  {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+                    "type": [
+                      "string",
+                      "integer"
+                    ]
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "id": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+                        "type": [
+                          "string",
+                          "integer"
+                        ]
+                      },
+                      "when": {
+                        "$ref": "expression.schema.json"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "type": "object"
+                  }
                 ]
               },
               "type": "array"
             },
-            "description": "Assigned catalog objects by role, e.g. `service_level: [gold]`.",
+            "description": "Assigned catalog objects by role, e.g. `service_level: [gold]`; an entry `{id, when}` is assigned only while its condition holds.",
             "type": "object"
           },
           "operations": {
@@ -6746,6 +6769,10 @@
               "string",
               "integer"
             ]
+          },
+          "initial": {
+            "description": "Status of a new configuration while it is still a request, i.e. until its workflow reaches a state with a `lifecycle_state`.",
+            "type": "boolean"
           },
           "label": {
             "oneOf": [
@@ -8911,6 +8938,14 @@
                   ],
                   "type": "object"
                 },
+                "ends_on": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+                  "type": [
+                    "string",
+                    "integer"
+                  ],
+                  "x-ref-section": "events"
+                },
                 "id": {
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
                   "type": [
@@ -9274,6 +9309,18 @@
                   "description": "Field paths that become immutable after this transition.",
                   "items": {
                     "type": "string"
+                  },
+                  "type": "array"
+                },
+                "operations": {
+                  "description": "Operations whose path this transition belongs to; omit for every operation.",
+                  "items": {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+                    "type": [
+                      "string",
+                      "integer"
+                    ],
+                    "x-ref-section": "operations"
                   },
                   "type": "array"
                 },

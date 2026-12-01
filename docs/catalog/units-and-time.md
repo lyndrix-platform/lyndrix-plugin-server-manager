@@ -223,6 +223,21 @@ until: {event: go_live, offset: {amount: 3, unit: calendar_months}}` and the eve
 Windows are used by product and variant `availability` (checked by an operation's `purposes`), by price
 lists (`window`) and by `{in_window: {window: <id>[, at: <expression>]}}`.
 
+**A closed window says when it is open.** When an availability window does not contain the evaluation
+date, the failed check `OUTSIDE_WINDOW` names the window (its id and, if it has one, its `label`) and
+its period, and carries the period as `window: {id, from, until, until_inclusive}` (`null` for an open
+or unresolvable bound). A bound at midnight is written as a date. Verified with the demo catalog:
+
+| Request | Message of the check |
+|---|---|
+| Bronze virtual server on 2027-07-01 (variant window `sales-bronze`, 2025-01-01 … 2027-07-01) | "Not available for 'new_order' on 2027-07-01: window 'sales-bronze' (Bronze phase-out) — it ran from 2025-01-01 until 2027-07-01 (end exclusive)." |
+| Atlas server on 2025-02-01 (window `sales-atlas`, from 2025-03-01, open end) | "Not available for 'new_order' on 2025-02-01: window 'sales-atlas' (Atlas sales) — it opens on 2025-03-01." |
+| virtual server at 2024-12-31T12:00:00 (window `sales-gen2`, from 2025-01-01, open end) | "Not available for 'new_order' on 2024-12-31 12:00:00: window 'sales-gen2' (Generation 2 sales) — it opens on 2025-01-01." |
+
+A window that is still to open and has an end reads "it opens on … and runs until … (end exclusive)";
+with `until_inclusive: true` the note is "end inclusive". On 2027-06-30 the Bronze variant is still
+orderable — `until` is the first instant outside.
+
 ## Duration units
 
 A duration is `{amount, unit[, calendar]}`; `date_add` and `date_diff` take the same units. Units
@@ -305,19 +320,22 @@ deadlines:
   - id: delivery
     label: Delivery period
     starts_on: order_confirmed
+    ends_on: provisioning_completed
     duration: {amount: 10, unit: business_days, calendar: business}
 ```
 
 | Key | Meaning |
 |---|---|
 | `starts_on` | The event that starts the deadline. Until it has a **confirmed** date, the status is `not_started`. |
+| `ends_on` | The event the deadline waits for (optional). Once it has a **confirmed** date that is not before the start, the deadline is settled and stays so: `met` when the event is on or before `due_at`, `missed` when it is later; `ended_at` is the event's date. An unconfirmed or absent date settles nothing. |
 | `duration` | Added to the start with the rules of [Duration units](#duration-units) to get `due_at`. |
 | `requires` | A condition (over `$input` and `$context`). Until it is true the status is `not_started` ("The prerequisites of this deadline are not met."); an undecidable condition counts as not met. |
 | `pause_when` | While true **or undecidable** the status is `paused` (the due date is still reported). |
 | `restart_on` | Events; the latest confirmed one that is later than the start becomes the new start (`restarted_by` names it). |
 
-Status: `not_started`, `running`, `paused`, `overdue`, `unknown` (an expression raised an error).
-`overdue` means the evaluation instant is **after** `due_at`. A date-valued `due_at` is the start of
+Status: `not_started`, `running`, `paused`, `overdue`, `met`, `missed`, `unknown` (an expression raised
+an error). A settled deadline (`met` / `missed`) is no longer `paused` or `overdue`, whatever the
+evaluation date. `overdue` means the evaluation instant is **after** `due_at`. A date-valued `due_at` is the start of
 that day, so a deadline due on `2031-06-05` is `running` for an evaluation date of exactly
 `2031-06-05` but `overdue` for `2031-06-05T10:00:00` (the service evaluates with a datetime).
 
@@ -334,5 +352,18 @@ Verified with a calendar whose holiday is 2031-06-04 and four deadlines started 
 | any | `{at: 2031-06-02, confirmed: false}` | `not_started`, reason "the date of event 'confirmed' is not confirmed" |
 | `gated`, evaluation date 2031-06-05 / 2031-06-06 | | `running` / `overdue` |
 
-The same behaviour is exercised by the demo catalog's workflow test `order-workflow-happy-path`
-(`deadlines: {delivery: not_started}`, then `running` on 2031-06-05, then `overdue` on 2031-06-20).
+The same behaviour is exercised by the demo catalog's workflow test `order-workflow-happy-path`: the
+order is confirmed on 2026-06-01 (a Monday; no holiday in between), so the ten business days end on
+2026-06-15 — `deadlines: {delivery: not_started}` before the order, then `running` on 2026-06-04, then
+`overdue` on 2026-06-19. The second deadline of the demo workflow, `data-deletion` (30 `days` after
+`decommission_confirmed`, no `ends_on`), is `running` eight days after a decommissioning confirmed on
+2027-03-02 and `overdue` on 2027-04-05 (test `virtual-server-life-cycle`).
+
+Settling, verified with the demo deadline `delivery` (started 2026-06-01, `due_at` 2026-06-15):
+
+| `provisioning_completed` | Result |
+|---|---|
+| confirmed 2026-06-08 | `status: met`, `ended_at` 2026-06-08 |
+| confirmed 2026-06-15 (the due date itself) | `status: met` |
+| confirmed 2026-06-17 | `status: missed`, `ended_at` 2026-06-17 — also for any later evaluation date |
+| not confirmed, evaluation date 2026-06-16 | `overdue` |

@@ -3,11 +3,15 @@
 # Every product, name, number and price in this directory is invented. Copy the
 # directory, adapt it and point the plugin at your copy — the plugin never needs
 # a code change for new content.
+#
+# The catalog is a reference: each engine capability is used once. What is shown
+# where, and what the service classes mean, is described in
+# docs/catalog/demo-catalog.md.
 schema_version: 3
 
 catalog:
   id: nimbus-demo
-  version: "2031.1"
+  version: "2026.2"
   label: Nimbus demo catalog
   mode: demo
 
@@ -32,6 +36,7 @@ files:
   - {path: tests/evaluation.yml, sections: [tests]}
   - {path: tests/process.yml, sections: [tests]}
   - {path: tests/catalog.yml, sections: [tests]}
+  - {path: tests/paths.yml, sections: [tests]}
 
 limits:
   max_choices: 100

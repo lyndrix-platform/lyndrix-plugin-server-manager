@@ -10,6 +10,7 @@ forms:
       - id: basics
         label: Basics
         icon: tune
+        help: "Name the server and decide where it runs and how it is supported."
         groups:
           - id: identity
             label: Identity
@@ -20,6 +21,7 @@ forms:
               - {field: environment, span: 2}
           - id: platform
             label: Platform
+            help: "The service class decides what is included: Silver adds monitoring, Gold adds managed patching and the basic backup and needs redundancy (next step but one)."
             columns: 2
             fields:
               - {field: os_family, span: 2}
@@ -27,6 +29,7 @@ forms:
       - id: resources
         label: Resources
         icon: memory
+        help: "The allowed memory depends on the number of vCPU and the operating system."
         groups:
           - id: compute
             label: Compute
@@ -36,6 +39,7 @@ forms:
               - {field: ram}
           - id: storage
             label: Storage
+            help: "Exactly one disk is the system disk. Archive storage cannot hold it."
             fields:
               - {field: disks, widget: repeater}
               - {field: boot_disk, widget: select}
@@ -49,22 +53,24 @@ forms:
       - id: services
         label: Services
         icon: support_agent
+        help: "Services the class includes are already ticked. High availability comes either as HA pair or as application cluster — not both."
         groups:
           - id: options
-            label: Options
+            label: Availability and services
             fields:
               - {field: options, widget: checkboxes, label: Additional services}
+              - {field: cluster}
           - id: planning
             label: Planning
             columns: 2
             fields:
-              - cluster
               - go_live
               - {field: forecast_egress, widget: quantity}
               - cost_center
               - {field: notes, span: 2}
     confirmations:
-      - {id: data-loss, when: {eq: [$context.operation, decommission]}, message: "All data of this server will be deleted."}
+      - {id: data-loss, when: {eq: [$context.operation, decommission]}, required: true,
+         message: "All data of this server will be deleted."}
     result:
       sections: [checks, derived, items, price, approvals, objects]
 
@@ -77,11 +83,17 @@ forms:
         icon: tune
         groups:
           - id: identity
+            label: Identity
             columns: 2
             fields: [name, hostname, {field: environment, span: 2}]
+          - id: service
+            label: Service
+            help: "Atlas hardware is offered in Silver or Gold. Gold needs an application cluster (last step)."
+            fields: [{field: service_class}]
       - id: hardware
         label: Hardware
         icon: developer_board
+        help: "The platform is a fixed bundle: sockets and cores are prescribed, the memory is populated per socket."
         groups:
           - id: bundle
             label: Bundle
@@ -94,8 +106,28 @@ forms:
             label: Memory
             columns: 3
             fields: [dimm_size, dimm_count, {field: total_memory, widget: readonly}]
+      - id: services
+        label: Services
+        icon: support_agent
+        help: "A physical server has no HA pair. Redundancy means an application cluster of several servers."
+        groups:
+          - id: options
+            label: Availability and services
+            fields:
+              - {field: options, widget: checkboxes, label: Additional services}
+              - {field: cluster}
+          - id: planning
+            label: Planning
+            columns: 2
+            fields:
+              - go_live
+              - cost_center
+              - {field: notes, span: 2}
+    confirmations:
+      - {id: data-loss, when: {eq: [$context.operation, decommission]}, required: true,
+         message: "The server is removed from the rack and all data is deleted."}
     result:
-      sections: [checks, items]
+      sections: [checks, derived, items, price, approvals, objects]
 
 # List and detail views of the inventory. `row` is the stored record with its
 # configuration under `row.config`.
@@ -107,7 +139,14 @@ views:
       - {id: name, label: Name, value: $row.name}
       - {id: product, label: Product, value: $row.product_id, widget: badge}
       - {id: environment, label: Environment, value: $row.environment_id, widget: badge}
-      - {id: size, label: Size, value: {concat: [{coalesce: [$row.config.vcpu, "–"]}, " vCPU / ", {coalesce: [$row.config.ram, "–"]}]}}
+      - {id: class, label: Class, value: $row.config.service_class, widget: badge}
+      - id: size
+        label: Size
+        value:
+          if:
+            when: {is_set: $row.config.vcpu}
+            then: {concat: [$row.config.vcpu, " vCPU / ", {coalesce: [$row.config.ram, "–"]}]}
+            else: {concat: [{coalesce: [$row.config.total_cores, "–"]}, " cores / ", {coalesce: [$row.config.total_memory, "–"]}, " GiB"]}
       - {id: state, label: Workflow, value: $row.workflow_state, widget: badge}
       - {id: status, label: Status, value: $row.status, widget: status}
     search: [$row.name, $row.hostname, $row.product_id]
@@ -132,3 +171,12 @@ views:
           - {label: vCPU, value: $row.config.vcpu, visible: {is_set: $row.config.vcpu}}
           - {label: Memory, value: $row.config.ram, visible: {is_set: $row.config.ram}}
           - {label: Operating system, value: $row.config.os_family, visible: {is_set: $row.config.os_family}}
+          - {label: Platform, value: $row.config.platform, visible: {is_set: $row.config.platform}}
+          - {label: Total cores, value: $row.config.total_cores, visible: {is_set: $row.config.total_cores}}
+          - {label: Total memory (GiB), value: $row.config.total_memory, visible: {is_set: $row.config.total_memory}}
+      - id: service
+        label: Service
+        rows:
+          - {label: Service class, value: $row.config.service_class}
+          - {label: Application cluster, value: $row.config.cluster, visible: {is_set: $row.config.cluster}}
+          - {label: Selected services, value: $row.config.options, visible: {is_set: $row.config.options}}

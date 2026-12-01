@@ -63,6 +63,7 @@ see [API](api.md)).
 ## Documents
 
 - [Catalog format](catalog-format.md) — manifest and every section
+- [The demo catalog "Nimbus"](demo-catalog.md) — the bundled reference catalog in `examples/`
 - [Rule language](rule-language.md) — expressions, outcomes, templates, limits
 - [Operator reference](operators.md) — generated from the engine
 - [Units and time](units-and-time.md)

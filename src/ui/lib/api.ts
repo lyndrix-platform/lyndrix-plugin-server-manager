@@ -528,7 +528,7 @@ export interface Deadline {
   id: string
   label: string
   starts_on: string
-  status: 'not_started' | 'running' | 'paused' | 'overdue' | 'unknown' | string
+  status: 'not_started' | 'running' | 'paused' | 'overdue' | 'met' | 'missed' | 'unknown' | string
   reason?: string
   started_at?: string
   due_at?: string
@@ -547,9 +547,10 @@ export interface WorkflowView {
     expires_at: string | null
     editable: boolean
     final: boolean
-    expired_from: string | null
+    expired_from: string[] | string | null
   } | null
   states?: { id: string; label: string }[]
+  evidence_names?: { name: string; label: string }[]
   transitions: Transition[]
   deadlines: Deadline[]
   approvals: ApprovalView[]

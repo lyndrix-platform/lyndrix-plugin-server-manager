@@ -1,11 +1,48 @@
 # Prices are synthetic and use the invented currency "NBC" (Nimbus credits).
+#
+# Exactly one list is valid for a product on any pricing date:
+#   list-2025  virtual server, superseded on 1 January 2026
+#   list-2026  virtual server, current, open-ended
+#   list-atlas Atlas rack server, no window — valid at any time
+# The lists apply to new orders and changes; a decommissioning has no price.
+#
+# How the service classes show up in the prices:
+#   Bronze  nothing included; monitoring is charged when it is selected
+#   Silver  monitoring included; patching and backup are charged
+#   Gold    surcharge on compute and memory; in return monitoring, managed
+#           patching and the basic backup are included
+# The HA pair doubles compute, memory and storage and adds a coordination fee.
 price_lists:
-  - id: list-2031
-    label: Price list 2031
+  # Kept because configurations priced in 2025 are still evaluated against it.
+  # It rounds every line; the current list rounds the totals.
+  - id: list-2025
+    label: Price list 2025 (superseded)
     currency: NBC
-    window: prices-2031
-    applies_to: {products: [virtual-server]}
+    window: prices-2025
+    applies_to: {products: [virtual-server], operations: [create, change]}
     rounding: {mode: half_up, digits: 2, level: line}
+    items:
+      - id: compute
+        label: vCPU
+        charge: recurring
+        period: month
+        model: per_unit
+        quantity: {basis: ordered, value: {mul: [$input.vcpu, $derived.instances]}, unit: vcpu}
+        unit_price: 12
+      - id: memory
+        label: Memory
+        charge: recurring
+        period: month
+        model: per_unit
+        quantity: {basis: ordered, value: {mul: [$input.ram, $derived.instances]}, unit: GiB}
+        unit_price: 3
+
+  - id: list-2026
+    label: Price list from 2026 (current)
+    currency: NBC
+    window: prices-2026
+    applies_to: {products: [virtual-server], operations: [create, change]}
+    rounding: {mode: half_up, digits: 2, level: total}
     items:
       - id: setup
         label: Setup
@@ -13,6 +50,16 @@ price_lists:
         model: flat
         amount: 150
         when: {eq: [$context.operation, create]}
+      - id: hardening
+        label: Security hardening
+        charge: one_time
+        model: flat
+        amount: 80
+        # Charged once: with the order, or with the change that adds it.
+        when:
+          all:
+            - {in: [hardening, $input.options]}
+            - {any: [{eq: [$context.operation, create]}, {not: {in: [hardening, {coalesce: [$existing.options, []]}]}}]}
       - id: compute
         label: vCPU
         charge: recurring
@@ -39,7 +86,7 @@ price_lists:
         # Ordered in 10 GiB steps, priced per 100 GiB, first 50 GiB included.
         quantity:
           basis: provisioned
-          value: $derived.storage_total
+          value: {mul: [$derived.storage_total, $derived.instances]}
           unit: GiB
           per: 100
           rounding: {step: 10, mode: ceiling}
@@ -48,6 +95,47 @@ price_lists:
           - {up_to: 10, unit_price: 9}
           - {up_to: null, unit_price: 7.5}
         minimum_charge: 5
+      - id: ha-coordination
+        label: HA pair coordination
+        charge: recurring
+        period: month
+        model: flat
+        amount: 20
+        when: {in: [ha-pair, $input.options]}
+      - id: monitoring
+        label: Monitoring
+        charge: recurring
+        period: month
+        model: flat
+        amount: 4
+        # Included from Silver upwards.
+        when: {all: [{in: [monitoring, $input.options]}, {eq: [$input.service_class, bronze]}]}
+      - id: patch-service
+        label: Managed patching
+        charge: recurring
+        period: month
+        model: flat
+        amount: 15
+        # Included in Gold.
+        when: {all: [{in: [patch-service, $input.options]}, {ne: [$input.service_class, gold]}]}
+      - id: backup
+        label: Backup
+        charge: recurring
+        period: month
+        model: per_unit
+        # The backup covers the server once, whether or not it runs as an HA pair.
+        quantity: {basis: provisioned, value: $derived.storage_total, unit: GiB, per: 100}
+        # Gold includes the basic backup and pays only the difference for the
+        # extended one.
+        unit_price:
+          if:
+            when: {in: [backup-extended, $input.options]}
+            then: {if: {when: {eq: [$input.service_class, gold]}, then: 3.5, else: 6}}
+            else: 2.5
+        when:
+          any:
+            - {in: [backup-extended, $input.options]}
+            - {all: [{in: [backup-basic, $input.options]}, {ne: [$input.service_class, gold]}]}
       - id: data-transfer
         label: Data transfer (estimate)
         charge: usage
@@ -56,14 +144,6 @@ price_lists:
         quantity: {basis: forecast, value: $input.forecast_egress, unit: GB, per: 1000}
         unit_price: 40
         when: {is_set: $input.forecast_egress}
-      - id: backup
-        label: Backup
-        charge: recurring
-        period: month
-        model: per_unit
-        quantity: {basis: provisioned, value: $derived.storage_total, unit: GiB, per: 100}
-        unit_price: {if: {when: {in: [backup-extended, $input.options]}, then: 6, else: 2.5}}
-        when: {intersects: [$input.options, [backup-basic, backup-extended]]}
       - id: cluster-volume
         label: Shared cluster volume
         charge: recurring
@@ -75,7 +155,7 @@ price_lists:
         when: {is_set: $input.cluster}
     adjustments:
       - id: gold-surcharge
-        label: Gold service surcharge
+        label: Gold service surcharge (24x7, patching, basic backup)
         kind: surcharge
         percent: 20
         base: items
@@ -90,19 +170,62 @@ price_lists:
         base: running
         charge: recurring
         order: 2
-        when: {in_window: {window: introductory-period}}
+        # A new order is quoted with the discount; afterwards it applies while
+        # the event-relative window is open (three calendar months after the
+        # confirmed provisioning).
+        when: {any: [{eq: [$context.operation, create]}, {in_window: {window: introductory-period}}]}
 
-  - id: list-2032
-    label: Price list 2032
+  - id: list-atlas
+    label: Atlas hardware price list
     currency: NBC
-    window: prices-2032
-    applies_to: {products: [virtual-server]}
-    rounding: {mode: half_up, digits: 2, level: total}
+    applies_to: {products: [atlas-server], operations: [create, change]}
+    rounding: {mode: half_up, digits: 2, level: line}
     items:
-      - id: compute
-        label: vCPU
+      - id: chassis
+        label: Atlas chassis with processors
+        charge: one_time
+        model: flat
+        amount: {if: {when: {eq: [$input.platform, atlas-1]}, then: 4200, else: 6800}}
+        when: {eq: [$context.operation, create]}
+      - id: modules
+        label: Memory modules
+        charge: one_time
+        model: per_unit
+        # A change charges only the modules that are added.
+        quantity:
+          basis: ordered
+          value: {if: {when: {eq: [$context.operation, change]}, then: {sub: [$input.dimm_count, $existing.dimm_count]}, else: $input.dimm_count}}
+        unit_price: {if: {when: {eq: [$input.dimm_size, 64]}, then: 390, else: 180}}
+      - id: hardening
+        label: Security hardening
+        charge: one_time
+        model: flat
+        amount: 80
+        # Charged once: with the order, or with the change that adds it.
+        when:
+          all:
+            - {in: [hardening, $input.options]}
+            - {any: [{eq: [$context.operation, create]}, {not: {in: [hardening, {coalesce: [$existing.options, []]}]}}]}
+      - id: hardware-support
+        label: Hardware support
         charge: recurring
         period: month
-        model: per_unit
-        quantity: {basis: ordered, value: $input.vcpu, unit: vcpu}
-        unit_price: 13
+        model: flat
+        # Silver: next business day. Gold: around the clock.
+        amount: {if: {when: {eq: [$input.service_class, gold]}, then: 190, else: 95}}
+      - id: patch-service
+        label: Managed patching
+        charge: recurring
+        period: month
+        model: flat
+        amount: 15
+        when: {all: [{in: [patch-service, $input.options]}, {ne: [$input.service_class, gold]}]}
+      - id: cluster-volume
+        label: Shared cluster volume
+        charge: recurring
+        period: month
+        scope: shared
+        share_key: {concat: ["cluster-volume:", $input.cluster]}
+        model: flat
+        amount: 30
+        when: {is_set: $input.cluster}

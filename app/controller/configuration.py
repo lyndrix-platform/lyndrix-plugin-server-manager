@@ -325,7 +325,7 @@ class ConfigurationMixin:
             **status,
             "products": engine.describe_products(),
             "environments": environments,
-            "statuses": plain("statuses", ("color", "terminal")),
+            "statuses": plain("statuses", ("color", "terminal", "initial")),
             "operations": plain("operations", ("from_states",)),
             "views": [self._view_layout(v, actor) for v in catalog.section("views").values()],
             "exports": exports,
@@ -500,13 +500,46 @@ class ConfigurationMixin:
                 if column and field_id not in values and record.get(column) not in (None, "", []):
                     values[field_id] = record[column]
         values = dict(values)
-        operation = operation or lifecycle.get("operation") or self._default_operation(catalog, record)
+        operation = operation or self._stored_operation(catalog, record)
         return {
             "product": product_id, "operation": operation, "values": values,
             "existing": lifecycle.get("baseline"),
             "confirmations": list(confirmations or lifecycle.get("confirmations") or ()),
             "context": self._context(record, actor, now, values, product),
         }
+
+    def _stored_operation(self, catalog: Catalog, record: Mapping[str, Any] | None) -> str | None:
+        """The operation a stored configuration is in — or the next one once that operation is finished.
+
+        An operation is finished when its path through the workflow has no step
+        left (a new server that went live, an applied change, a withdrawn
+        decommissioning). Opening such a server starts the first operation its
+        lifecycle state allows instead of repeating the finished one.
+        """
+        stored = ((record or {}).get("lifecycle") or {}).get("operation")
+        default = self._default_operation(catalog, record)
+        if not stored:
+            return default
+        if record is None or default is None or str(stored) == default:
+            return str(stored)
+        workflow = wf.workflow_for(catalog, record.get("product_id"))
+        state = record.get("workflow_state")
+        if workflow is None or state is None or str(state) == str(workflow["initial"]):
+            return str(stored)
+        for spec in workflow.get("transitions") or ():
+            if str(state) in map(str, spec["from"]) and (
+                    not spec.get("operations") or str(stored) in map(str, spec["operations"])):
+                return str(stored)      # the operation still has a step to take
+        return default
+
+    @staticmethod
+    def _initial_status(catalog: Catalog, workflow: Mapping[str, Any] | None, statuses: list[str]) -> str:
+        """Status of a new configuration: a request is not "in operation" before its workflow says so."""
+        if workflow is not None:
+            for status_id, status in catalog.section("statuses").items():
+                if status.get("initial"):
+                    return str(status_id)
+        return statuses[0] if statuses else "active"
 
     def _default_operation(self, catalog: Catalog, record: Mapping[str, Any] | None) -> str | None:
         """The first operation that may start from the record's lifecycle state."""
@@ -652,7 +685,7 @@ class ConfigurationMixin:
         base = record or self._draft_record(product_id)
         workflow = wf.workflow_for(catalog, product_id)
         lifecycle = dict(base.get("lifecycle") or {})
-        operation = payload.get("operation") or lifecycle.get("operation") or self._default_operation(catalog, record)
+        operation = payload.get("operation") or self._stored_operation(catalog, record)
         restart = False
         if record is not None and workflow is not None:
             state = wf.current_state(catalog, workflow, self._instance(record), now)["state"]
@@ -718,7 +751,7 @@ class ConfigurationMixin:
             fields["environment_id"] = fields["environment_id"] or ""
             fields["server_type"] = fields["server_type"] or DEFAULT_SERVER_TYPE
             with get_session() as s:
-                row = ServerRecord(status=fields.pop("status", None) or (statuses[0] if statuses else "active"),
+                row = ServerRecord(status=fields.pop("status", None) or self._initial_status(catalog, workflow, statuses),
                                    tags=fields.pop("tags", []), revision=1, created_by=actor.id, **fields)
                 s.add(row)
                 s.commit()
@@ -818,6 +851,18 @@ class ConfigurationMixin:
                 "events": dict(lifecycle.get("events") or {}), "locked": list(lifecycle.get("locked") or ()),
                 "evidence": dict(lifecycle.get("evidence") or {})}
 
+    @staticmethod
+    def _evidence_names(catalog: Catalog, workflow: Mapping[str, Any], operation: Any, actor: Actor) -> list[dict]:
+        """Evidence the steps of the current operation ask for, so that nobody has to guess a name."""
+        names: dict[str, str] = {}
+        for spec in workflow.get("transitions") or ():
+            if spec.get("operations") and str(operation) not in map(str, spec["operations"]):
+                continue
+            for name in (spec.get("requires") or {}).get("evidence") or ():
+                kind = catalog.get("approval_types", name) or {}
+                names.setdefault(str(name), text_of(kind.get("label"), actor.locale) or str(name))
+        return [{"name": name, "label": label} for name, label in names.items()]
+
     def workflow_view(self, server_id: int, actor: Actor) -> dict:
         """State, offered transitions (with reasons), approvals, deadlines and evidence of a server."""
         self._require_ready()
@@ -852,9 +897,10 @@ class ConfigurationMixin:
                    "expired_from": current["expired_from"]},
             states=[{"id": str(s["id"]), "label": text_of(s.get("label"), actor.locale) or str(s["id"])}
                     for s in workflow["states"]],
+            evidence_names=self._evidence_names(catalog, workflow, request.get("operation"), actor),
             transitions=wf.transitions(catalog, workflow, state=current["state"], actor_roles=actor.roles,
                                        evaluation=evaluation, instance=instance, context=request["context"],
-                                       locale=actor.locale),
+                                       locale=actor.locale, operation=request.get("operation")),
             deadlines=wf.deadlines(catalog, workflow, instance, evaluation, request["context"], now),
             locked=instance["locked"],
         )
@@ -902,7 +948,7 @@ class ConfigurationMixin:
         offered = wf.transitions(
             catalog, workflow, state=current["state"], actor_roles=actor.roles, evaluation=evaluation,
             instance=instance, context=request["context"], locale=actor.locale,
-            claimed={"catalog_hash": claimed.get("catalog_hash")})
+            claimed={"catalog_hash": claimed.get("catalog_hash")}, operation=request.get("operation"))
         chosen = next((t for t in offered if t["id"] == str(transition_id)), None)
         if chosen is None:
             raise DeniedError(f"'{transition_id}' is not available in the state '{current['state']}'.",

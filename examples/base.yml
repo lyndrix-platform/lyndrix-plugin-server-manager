@@ -20,7 +20,11 @@ calendars:
   - id: business
     label: Business days (synthetic)
     working_days: [mon, tue, wed, thu, fri]
-    holidays: [2031-01-01, 2031-05-01, 2031-12-25]
+    # Holidays are listed per year; a year without entries has none.
+    holidays: [2025-01-01, 2025-05-01, 2025-12-25,
+               2026-01-01, 2026-05-01, 2026-12-25,
+               2027-01-01, 2027-05-01, 2027-12-25,
+               2028-01-01, 2028-05-01, 2028-12-25]
 
 events:
   - {id: order_confirmed, label: Order confirmed}
@@ -28,12 +32,19 @@ events:
   - {id: decommission_confirmed, label: Decommissioning confirmed}
 
 windows:
-  - {id: sales-gen2, purpose: new_order, from: 2031-01-01, until: 2032-01-01}     # until is exclusive
-  - {id: change-gen2, purpose: change, from: 2031-01-01, until: 2033-01-01}
-  - {id: support-gen2, purpose: support, from: 2031-01-01, until: 2035-01-01}
-  - {id: sales-atlas, purpose: new_order, from: 2031-03-01, until: null}
-  - {id: prices-2031, purpose: price, from: 2031-01-01, until: 2032-01-01}
-  - {id: prices-2032, purpose: price, from: 2032-01-01, until: 2033-01-01}
+  # The demo catalog is usable on any day: the windows of the current products
+  # are open-ended (`until: null`). Tests never use "today" — they pass a fixed
+  # `evaluation_date`.
+  - {id: sales-gen2, label: Generation 2 sales, purpose: new_order, from: 2025-01-01, until: null}
+  - {id: change-gen2, purpose: change, from: 2025-01-01, until: null}
+  - {id: support-gen2, purpose: support, from: 2025-01-01, until: null}
+  # A window that runs out: the Bronze class is being phased out. New orders
+  # are accepted up to and including 30 June 2027 — `until` is exclusive.
+  - {id: sales-bronze, label: Bronze phase-out, purpose: new_order, from: 2025-01-01, until: 2027-07-01}
+  - {id: sales-atlas, label: Atlas sales, purpose: new_order, from: 2025-03-01, until: null}
+  # Price lists follow each other without a gap; the current one is open-ended.
+  - {id: prices-2025, purpose: price, from: 2025-01-01, until: 2026-01-01}
+  - {id: prices-2026, purpose: price, from: 2026-01-01, until: null}
   # Relative to an event: the first three calendar months after provisioning.
   - id: introductory-period
     purpose: price
@@ -78,8 +89,13 @@ environments:
   - {id: "nimbus:prod", label: Production, group: nimbus, group_label: Nimbus cloud, icon: cloud_done, color: red}
   - {id: "nimbus:dev", label: Development, group: nimbus, group_label: Nimbus cloud, icon: developer_mode, color: green}
 
+# The first status is the default of the plain inventory; `initial` marks the
+# status of a new configuration that is still a request. The workflow sets the
+# others through the `lifecycle_state` of its states.
 statuses:
-  - {id: active, label: Active, color: emerald}
+  - {id: active, label: In operation, color: emerald}
+  - {id: planned, label: Planned, color: violet, initial: true}
   - {id: ordered, label: Ordered, color: sky}
+  # Reported by the provisioning automation through the ingest interface.
   - {id: provisioning, label: Provisioning, color: amber}
   - {id: decommissioned, label: Decommissioned, color: zinc, terminal: true}

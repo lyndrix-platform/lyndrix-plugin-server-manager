@@ -94,12 +94,15 @@ export function NeedsInputSection({ evaluation, labelOf, onJump }: {
       <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: 3 }}>
         {evaluation.needs_input.map((n) => {
           const label = labelOf(n.path)
+          // No field behind the path (a confirmation, for example): say what is
+          // asked for in the words of the check instead of showing the raw path.
+          const asked = label ? null : evaluation.checks.find((c) => n.checks.includes(c.id) && c.message)?.message
           return (
             <li key={n.path} style={{ fontSize: '0.78rem', color: 'var(--lx-text)' }}>
               {onJump && label
                 ? <a href="#" onClick={(e) => { e.preventDefault(); onJump(n.path) }} style={{ color: 'var(--lx-accent)' }}>{label}</a>
-                : <span>{label ?? n.path}</span>}
-              <span className="lx-mono" style={{ ...mutedText, marginLeft: 6, fontSize: '0.64rem' }}>{n.path}</span>
+                : <span>{label ?? asked ?? n.path}</span>}
+              {(label || !asked) && <span className="lx-mono" style={{ ...mutedText, marginLeft: 6, fontSize: '0.64rem' }}>{n.path}</span>}
             </li>
           )
         })}

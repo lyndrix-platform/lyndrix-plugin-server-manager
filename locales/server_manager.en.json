@@ -247,12 +247,14 @@
     "due": "due {{at}}",
     "evidence": "Evidence",
     "evidenceName": "Name",
+    "evidenceAsked": "Asked for on the way:",
     "evidencePlaceholder": "Document number, ticket, link …",
     "evidenceReference": "Evidence reference",
     "evidenceRequired": "evidence required",
     "expiredFrom": "returned from {{state}} after expiry",
     "expires": "expires {{at}}",
     "final": "Final state — no further transitions.",
+    "resting": "No step is open. To change or decommission this server, use \"Edit configuration\" and choose the operation there.",
     "grant": "Grant",
     "locked": "Locked fields:",
     "noEvidence": "No evidence on file.",
@@ -287,6 +289,8 @@
     "running": "running",
     "paused": "paused",
     "overdue": "overdue",
+    "met": "met",
+    "missed": "missed",
     "unknown": "unknown"
   },
   "itemStatus": {
@@ -337,7 +341,7 @@
     "service": "service"
   },
   "scope": {
-    "instance": "per instance",
+    "instance": "this server",
     "member": "per member",
     "shared": "shared",
     "order": "per order"

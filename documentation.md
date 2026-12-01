@@ -55,7 +55,7 @@ All routes are reachable under `/api/plugins/lyndrix.plugin.server_manager/` and
 | `GET` | `/maintenance/{ci_id}` | Complete maintenance read model of a Configuration Item (windows per source, active overrides, `server_ids`) |
 | `GET` | `/catalog` | Catalog status and projection: products, environments, statuses, operations, views, exports, the caller's catalog roles |
 | `POST` | `/configurator/form` · `/evaluate` · `/choices/{field}` · `/normalize` · `/diff` | The evaluation service: resolved form, evaluation result, choices with reasons |
-| `POST` / `PUT` | `/configurations` · `/configurations/{id}` | Create / update a configured server (`expected_revision` on update) |
+| `POST` / `PUT` | `/configurations` · `/configurations/{id}` | Create / update a configured server (`expected_revision` on update). A new one starts in the workflow's initial state with the catalog status marked `initial` (demo catalog: `planned`), not as `active` |
 | `GET` | `/configurations/{id}/evaluation` | Evaluate a stored configuration; `?against=stored` compares with the catalog state it was checked with |
 | `GET` / `POST` | `/configurations/{id}/workflow` · `/transitions/{t}` · `/approvals` · `/evidence` · `/history` · `/exports/{e}` | Workflow, approvals, evidence, audit trail, exports |
 | `POST` / `GET` | `/catalog/reload` · `/path` · `/check` · `/tests` · `/releases` · `/diagnostics` | Catalog administration (`server_manager:admin`) |

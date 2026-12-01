@@ -1,14 +1,22 @@
 products:
+  # A fixed bundle: the variant prescribes sockets and cores, the memory is
+  # populated per socket. A physical machine has no platform-side standby, so
+  # the HA pair is not offered — redundancy means an application cluster.
   - id: atlas-server
     extends: server-base
     label: Atlas rack server
-    description: Physical server sold as fixed bundles; memory is populated per socket.
+    description: Physical server sold as fixed bundles. Silver or Gold; Gold needs an application cluster.
     tags: [physical]
     ui: {icon: storage, color: amber, order: 20}
+    external_refs: {article: "NB-ATL-200"}
     composition: bundle
-    operations: [create, decommission]
+    operations: [create, change, decommission]
     workflow: order-flow
     form: atlas-server-form
+    objects:
+      service_level:
+        - {id: sl-silver, when: {eq: [$input.service_class, silver]}}
+        - {id: sl-gold, when: {eq: [$input.service_class, gold]}}
     availability:
       - {purpose: new_order, window: sales-atlas}
     fields:
@@ -18,12 +26,13 @@ products:
         required: true
         widget: cards
         values:
-          - {id: atlas-1, label: Atlas 1, description: "Two sockets, 8 slots each"}
-          - {id: atlas-2, label: Atlas 2, description: "Two sockets, 12 slots each"}
+          - {id: atlas-1, label: Atlas 1, description: "Compute bundle: 2 × 24 cores, 8 slots per socket"}
+          - {id: atlas-2, label: Atlas 2, description: "Memory bundle: 2 × 32 cores, 12 slots per socket"}
       - {id: sockets, type: integer, label: Sockets, required: true, widget: tiles, presets: [1, 2], domain: {values: [1, 2]}}
       - {id: cores_per_socket, type: integer, label: Cores per socket, required: true, domain: {values: [16, 24, 32]}}
       - {id: dimm_size, type: integer, label: Module size (GiB), required: true, widget: tiles, presets: [32, 64], domain: {values: [32, 64]}}
-      - {id: dimm_count, type: integer, label: Number of modules, required: true, domain: {intervals: [{min: 2, max: 24, step: 2}]}}
+      - {id: dimm_count, type: integer, label: Number of modules, required: true, domain: {intervals: [{min: 2, max: 24, step: 2}]},
+         help: "Spread evenly over the sockets; the allowed population depends on platform and module size."}
       - id: total_cores
         type: computed
         label: Total cores
@@ -32,6 +41,11 @@ products:
         type: computed
         label: Total memory (GiB)
         expr: {mul: [$input.dimm_size, $input.dimm_count]}
+    options:
+      optional: [monitoring, patch-service, hardening]
+    compatibility:
+      - {id: atlas-no-bronze, deny: {service_class: [bronze]},
+         message: "Atlas hardware always comes with hardware support and is offered in Silver or Gold."}
     # Fixed bundles: a variant prescribes values; anything else is rejected.
     variant_selection: priority
     variants:
@@ -39,12 +53,14 @@ products:
         label: Atlas 1 Compute
         match: {platform: atlas-1}
         priority: 1
+        external_refs: {article: "NB-ATL-210"}
         fixed: {sockets: 2, cores_per_socket: 24}
         defaults: {dimm_size: 32, dimm_count: 8}
       - id: atlas-2-memory
         label: Atlas 2 Memory
         match: {platform: atlas-2}
         priority: 1
+        external_refs: {article: "NB-ATL-220"}
         fixed: {sockets: 2, cores_per_socket: 32, dimm_size: 64}
         defaults: {dimm_count: 12}
     rules:
@@ -67,3 +83,24 @@ products:
             code: POPULATION_NOT_ALLOWED
             message: "{per_socket} modules per socket is not an allowed population ({row.allowed_per_socket})."
         paths: [input.dimm_count, input.dimm_size, input.platform]
+      - id: atlas-gold-needs-cluster
+        title: Gold needs redundancy
+        when: {eq: [$input.service_class, gold]}
+        assert: {is_set: $input.cluster}
+        code: REDUNDANCY_REQUIRED
+        message: "Gold commits to an availability and needs redundancy: assign the Atlas server to an application cluster."
+        paths: [input.cluster]
+      # A change of a server in operation: the bundle stays, memory only grows.
+      - id: atlas-platform-unchanged
+        title: The platform cannot be changed
+        applies_to: {operations: [change]}
+        use: std.unchanged
+        with: {field: platform}
+        paths: [input.platform]
+      - id: atlas-memory-only-grows
+        title: Memory modules are not removed
+        applies_to: {operations: [change]}
+        assert: {ge: [$input.dimm_count, $existing.dimm_count]}
+        code: DECREASE_NOT_ALLOWED
+        message: "Modules cannot be removed by a change ({existing.dimm_count} are installed)."
+        paths: [input.dimm_count]

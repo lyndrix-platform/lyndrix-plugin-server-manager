@@ -5,12 +5,20 @@ dimensions:
       - {id: tux, label: Tux Linux, icon: terminal, attrs: {kernel: linux}}
       - {id: pane, label: Pane Server, icon: desktop_windows, attrs: {kernel: pane}}
       - {id: reef, label: Reef Container OS, icon: view_in_ar, attrs: {kernel: linux}}
+  # The three service classes build on each other. What a class includes and
+  # what it presupposes is stated once, here, and implemented by
+  #   * derivations (rules.yml): services a class includes,
+  #   * rules (rules.yml): redundancy a class presupposes,
+  #   * options below: what a class does not offer at all.
   - id: service-class
     label: Service class
     values:
-      - {id: bronze, label: Bronze, description: "Best effort, business hours"}
-      - {id: silver, label: Silver, description: "Monitored, extended hours"}
-      - {id: gold, label: Gold, description: "Monitored, around the clock"}
+      - {id: bronze, label: Bronze, icon: looks_3,
+         description: "Best effort, business hours. No services included; no HA pair, no Reef."}
+      - {id: silver, label: Silver, icon: looks_two,
+         description: "Extended hours, availability target. Includes monitoring."}
+      - {id: gold, label: Gold, icon: looks_one,
+         description: "24x7 with a committed availability. Includes monitoring, managed patching and (virtual) the basic backup; needs redundancy."}
 
 types:
   - id: disk
@@ -67,10 +75,18 @@ objects:
   - {id: standard, type: storage-tier, label: Standard, data: {replication: mirrored, encryption_at_rest: true, protocols: [block, file], iops_limit: 5000, iops_committed: 500}}
   - {id: fast, type: storage-tier, label: Fast, data: {replication: mirrored, encryption_at_rest: true, protocols: [block], iops_limit: 50000, iops_committed: 5000, iops_per_gib: 30}}
   - {id: archive, type: storage-tier, label: Archive, data: {replication: triple, encryption_at_rest: true, immutable: true, protocols: [object], iops_limit: 500}}
+  # One service level per service class; every product lists the levels it is
+  # offered with (`objects.service_level`).
   - id: sl-bronze
     type: service-level
     label: Bronze service level
     data: {monitored: false, in_service_metric: false, commitment: false, measurement: none, compensation: false, responsibility: tenant, support_hours: "Mon–Fri 08–17"}
+  - id: sl-silver
+    type: service-level
+    label: Silver service level
+    # A target is measured and reported, but it is not a commitment and has no
+    # financial consequence.
+    data: {monitored: true, in_service_metric: true, commitment: false, measurement: platform-metric, compensation: false, responsibility: shared, availability_target: 99.5, metric_reference: per-period, support_hours: "Mon–Sat 06–22"}
   - id: sl-gold
     type: service-level
     label: Gold service level
@@ -115,21 +131,33 @@ definitions:
     expr: {distinct: {map: {over: $input.disks, as: d, value: $d.tier}}}
 
 options:
-  - {id: monitoring, label: Monitoring, description: Platform monitoring of the instance}
-  - {id: backup-basic, label: Basic backup, excludes: [backup-extended], attrs: {policy: backup-basic-policy}}
+  - {id: monitoring, label: Monitoring,
+     description: "Platform monitoring of the instance. Included from Silver upwards, optional in Bronze."}
+  - {id: backup-basic, label: Basic backup, excludes: [backup-extended], attrs: {policy: backup-basic-policy},
+     description: "Daily snapshot of the system disk, 7 days. Included in Gold."}
   - id: backup-extended
     label: Extended backup
+    description: "Agent based backup of system and data, 35 days, self-service restore. Replaces the basic backup."
     excludes: [backup-basic]
     replaces: [backup-basic]
     requires: [monitoring]
     attrs: {policy: backup-extended-policy}
-  - {id: patch-service, label: Managed patching, requires: [monitoring]}
+  - {id: patch-service, label: Managed patching, requires: [monitoring],
+     description: "Monthly patch window run by the platform team. Included in Gold."}
+  # High availability exists in exactly one form per server:
+  #   * the HA pair — a standby instance the platform runs in a second failure
+  #     domain (doubles compute, memory and storage), or
+  #   * an application cluster — several servers that back each other up
+  #     (field `cluster`).
+  # The HA pair is therefore not offered to cluster members, and not in Bronze,
+  # which has no monitoring that could trigger a failover.
   - id: ha-pair
     label: High-availability pair
-    description: Second instance in another failure domain
-    coupled_with: [monitoring]
-    available: {ne: [$input.service_class, bronze]}
-  - {id: hardening, label: Security hardening}
+    description: "Standby instance in a second failure domain. Not in Bronze, not for members of an application cluster."
+    available: {all: [{ne: [$input.service_class, bronze]}, {not: {is_set: $input.cluster}}]}
+  # Coupled: a hardened system stays hardened only while it is patched.
+  - {id: hardening, label: Security hardening, coupled_with: [patch-service],
+     description: "One-time hardening according to the platform baseline. Only together with managed patching."}
 
 option_groups:
   - {id: backup, label: Backup, options: [backup-basic, backup-extended], select: at_most_one}
