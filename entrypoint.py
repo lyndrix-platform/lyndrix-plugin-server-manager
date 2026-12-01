@@ -83,7 +83,7 @@ from .app.ui.widget import render_dashboard_widget as _render_widget
 manifest = ModuleManifest(
     id="lyndrix.plugin.server_manager",
     name="Server Manager",
-    version="2.0.0",
+    version="2.0.1",
     description=(
         "Central server inventory with a fully catalog-driven configurator: products, "
         "rules, forms, prices, workflows and exports are YAML, evaluated by one engine."

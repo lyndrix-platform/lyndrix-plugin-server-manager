@@ -33,6 +33,7 @@ nav:
       - Operator reference: catalog/operators.md
       - Units and time: catalog/units-and-time.md
       - Tests and tools: catalog/tests-and-tools.md
+      - Demo catalog: catalog/demo-catalog.md
       - API: catalog/api.md
       - Security: catalog/security.md
       - Migration to 2.0: catalog/migration.md

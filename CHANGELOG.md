@@ -5,6 +5,43 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-01
+The bundled demo catalog is usable on any day and was rebuilt as a consistent reference catalog. React
+bundle rebuild needed.
+
+### Fixed
+- **Demo catalog not orderable** (`OUTSIDE_WINDOW`): every sales, change, support and price window of
+  `examples/` started in 2031. The windows of the current products are open-ended now; the catalog tests
+  keep a fixed evaluation date and never use "today".
+- **A server in operation opened with the finished operation** ("New server"): once the path of an
+  operation has no step left, the configurator starts the first operation the lifecycle state allows.
+- **A choice was greyed out by a rule that only reads its field** (Gold could not be selected before a
+  later step was filled in): a rule that declares `paths` blocks a choice only when the paths name the
+  field; a member of a multi-selection is judged by what it adds.
+- A new configuration was shown as "Active" before it was ordered; the workflow panel showed "returned
+  from … after expiry" on every draft; the delivery deadline kept running after the provisioning.
+- Field messages no longer repeat every rule that is merely waiting for input.
+
+### Changed
+- **`OUTSIDE_WINDOW` names the period**: "… window 'sales-bronze' (Bronze phase-out) — it ran from
+  2025-01-01 until 2027-07-01 (end exclusive)"; the check carries `window: {id, from, until}`.
+- Option, approval and evidence messages use labels instead of ids; the workflow panel lists the
+  evidence the path asks for and says how to start a change or a decommissioning.
+- **Demo catalog** (`examples/`, version `2026.2`): service classes with a stated meaning (Bronze
+  includes nothing, Silver includes monitoring, Gold includes monitoring, patching and the basic backup
+  and needs redundancy), high availability as HA pair *or* application cluster, consistent prices, the
+  Atlas server with service class, options, prices and a change operation, separate workflow paths for
+  new server, change and decommissioning. See `docs/catalog/demo-catalog.md`.
+
+### Added
+- Catalog format (all optional, existing catalogs stay valid): workflow transitions `operations`,
+  deadlines `ends_on` (status `met` / `missed`), `statuses[].initial`, conditionally assigned objects
+  (`objects.<role>: [{id, when}]`).
+- Workflow tests: step `operation` (start a change or decommissioning on the tested configuration) and
+  the expectations `offered`, `orderable`, `completeness`.
+- Tests: every product path of the demo catalog from the first draft over a change to the
+  decommissioning, as YAML catalog tests and through the service.
+
 ## [2.0.0] - 2026-11-30
 The Server Manager becomes a fully catalog-driven configurator. **Breaking:** the catalog format and the
 catalog-related REST routes change; stored servers are migrated automatically. See
