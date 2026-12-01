@@ -115,7 +115,15 @@ products:
          message: "Reef Container OS is not offered in the Bronze class."}
     variant_selection: unique
     variants:
-      - {id: vs-standard, label: Standard, match: {service_class: [bronze, silver]}, external_refs: {article: "NB-VS-100-S"}}
+      - {id: vs-standard, label: Standard, match: {service_class: silver}, external_refs: {article: "NB-VS-100-S"}}
+      # Bronze runs out: the variant adds its own, limited sales window to the
+      # open-ended window of the product. Both must be open for a new order.
+      - id: vs-basic
+        label: Basic (phase-out)
+        match: {service_class: bronze}
+        external_refs: {article: "NB-VS-100-B"}
+        availability:
+          - {purpose: new_order, window: sales-bronze}
       - {id: vs-premium, label: Premium, match: {service_class: gold}, external_refs: {article: "NB-VS-100-P"}}
     rules:
       - id: vs-memory-matrix

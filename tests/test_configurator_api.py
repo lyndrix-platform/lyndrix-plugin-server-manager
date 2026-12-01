@@ -85,15 +85,15 @@ def test_evaluate_result_document(as_user):
     result = as_user("alice", READ).post("/configurator/evaluate", json=REQUEST).json()
     assert {"catalog", "revision", "context", "completeness", "orderable", "blockers", "checks", "errors",
             "needs_input", "approvals", "derived", "items", "price", "values"} <= set(result)
-    assert result["catalog"]["hash"] and result["catalog"]["version"] == "2031.1"
-    assert result["orderable"] is True and result["context"]["evaluation_date"].startswith("2031-06-02")
+    assert result["catalog"]["hash"] and result["catalog"]["version"] == "2026.2"
+    assert result["orderable"] is True and result["context"]["evaluation_date"].startswith("2025-06-02")
     check = result["checks"][0]
     assert {"id", "outcome", "severity", "effect", "code", "message", "paths", "scope"} <= set(check)
 
 
 def test_request_body_cannot_carry_context(as_user):
     client = as_user("alice", READ)
-    forged = {**REQUEST, "context": {"evaluation_date": "2031-01-01", "approvals": []}}
+    forged = {**REQUEST, "context": {"evaluation_date": "2024-01-01", "approvals": []}}
     assert client.post("/configurator/evaluate", json=forged).status_code == 422
     assert client.post("/configurator/evaluate", json={**REQUEST, "existing": {}}).status_code == 422
 
@@ -137,7 +137,7 @@ def test_workflow_over_http_maps_role_problems_to_403(as_user):
     assert rita.get(f"/configurations/{sid}/workflow").json()["roles"] == ["requester", "reviewer"]
     # A viewer can read the workflow but cannot act; events by hand are for administrators.
     assert as_user("vera", READ).post(f"/configurations/{sid}/transitions/reserve", json={}).status_code == 403
-    assert alice.post(f"/configurations/{sid}/events", json={"event": "order_confirmed", "at": "2031-06-02"}).status_code == 403
+    assert alice.post(f"/configurations/{sid}/events", json={"event": "order_confirmed", "at": "2025-06-02"}).status_code == 403
     history = alice.get(f"/configurations/{sid}/history").json()["history"]
     assert [h["action"] for h in history] == ["transition", "created"]
     assert all("p-web-01" not in str(h["detail"]) for h in history)   # the trail names fields, not values

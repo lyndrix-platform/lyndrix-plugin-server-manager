@@ -4,7 +4,7 @@ tests:
     description: Draft → review → reserved → ordered → active, with roles, evidence and recorded events.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-02}
+    context: {evaluation_date: 2025-06-02}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     steps:
@@ -17,17 +17,17 @@ tests:
       # The binding order needs the externally given budget release on file.
       - {transition: order, roles: [order-desk], expect: {allowed: false, reasons: [EVIDENCE_REQUIRED]}}
       - {expect: {deadlines: {delivery: not_started}}}
-      - {evidence: {budget-release: "DOC-2031-0042"}, transition: order, roles: [order-desk],
+      - {evidence: {budget-release: "DOC-2025-0042"}, transition: order, roles: [order-desk],
          expect: {allowed: true, state: ordered, actions: [emit_event, export]}}
-      - {at: 2031-06-05, expect: {deadlines: {delivery: running}}}
-      - {at: 2031-06-20, expect: {deadlines: {delivery: overdue}}}
-      - {transition: go-live, roles: [order-desk], at: 2031-06-10, expect: {allowed: true, state: active}}
+      - {at: 2025-06-05, expect: {deadlines: {delivery: running}}}
+      - {at: 2025-06-20, expect: {deadlines: {delivery: overdue}}}
+      - {transition: go-live, roles: [order-desk], at: 2025-06-10, expect: {allowed: true, state: active}}
 
   - id: incomplete-configuration-cannot-be-submitted
     kind: workflow
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-02}
+    context: {evaluation_date: 2025-06-02}
     input: {name: p-a}
     steps:
       - {transition: submit, roles: [requester], expect: {allowed: false, reasons: [EVALUATION_INCOMPLETE], state: draft}}
@@ -37,15 +37,15 @@ tests:
     description: A reservation that is not ordered within ten business days falls back to draft.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-02}
+    context: {evaluation_date: 2025-06-02}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     steps:
       - {transition: submit, roles: [requester], expect: {state: review}}
       - {transition: reserve, roles: [reviewer], expect: {state: reserved}}
-      - {at: 2031-06-13, expect: {state: reserved}}
-      - {at: 2031-06-16, expect: {state: draft}}        # 10 business days after 2 June
-      - {at: 2031-06-16, transition: order, roles: [order-desk], evidence: {budget-release: "DOC-1"},
+      - {at: 2025-06-13, expect: {state: reserved}}
+      - {at: 2025-06-16, expect: {state: draft}}        # 10 business days after 2 June
+      - {at: 2025-06-16, transition: order, roles: [order-desk], evidence: {budget-release: "DOC-1"},
          expect: {allowed: false, reasons: [TRANSITION_NOT_AVAILABLE]}}
 
   - id: approval-lifecycle
@@ -53,7 +53,7 @@ tests:
     description: An approval covers a defined configuration, expires and becomes stale when the covered fields change.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-02}
+    context: {evaluation_date: 2025-06-02}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: gold, vcpu: 32, ram: 384 GiB,
             options: [backup-basic], disks: [{id: sys, tier: standard, size: 40, role: system}]}
     steps:
@@ -66,14 +66,14 @@ tests:
       - {transition: reserve, roles: [reviewer], expect: {allowed: true, state: reserved}}
       - {transition: reject, roles: [reviewer], expect: {state: draft}}
       # 31 days later the approval has expired.
-      - {at: 2031-07-03, transition: submit, roles: [requester], expect: {state: review}}
-      - {at: 2031-07-03, transition: reserve, roles: [reviewer], expect: {allowed: false, reasons: [APPROVAL_PENDING]}}
+      - {at: 2025-07-03, transition: submit, roles: [requester], expect: {state: review}}
+      - {at: 2025-07-03, transition: reserve, roles: [reviewer], expect: {allowed: false, reasons: [APPROVAL_PENDING]}}
 
   - id: approval-becomes-stale-on-change
     kind: workflow
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-02}
+    context: {evaluation_date: 2025-06-02}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, service_class: gold, vcpu: 32, ram: 384 GiB,
             options: [backup-basic], disks: [{id: sys, tier: standard, size: 40, role: system}]}
     steps:
@@ -87,7 +87,7 @@ tests:
     description: A transition that claims an older revision than the stored one is refused.
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-02}
+    context: {evaluation_date: 2025-06-02}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     steps:
@@ -99,7 +99,7 @@ tests:
     description: An approval that documents an external decision needs an evidence reference from anyone.
     product: virtual-server
     operation: decommission
-    context: {evaluation_date: 2031-06-02, lifecycle_state: active}
+    context: {evaluation_date: 2025-06-02, lifecycle_state: active}
     input: {name: p-a, environment: "nimbus:dev", os_family: tux, vcpu: 2, ram: 8 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     steps:
@@ -111,7 +111,7 @@ tests:
     export: order-sheet
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-01}
+    context: {evaluation_date: 2025-06-01}
     input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB,
             disks: [{id: sys, tier: standard, size: 40, role: system}, {id: data, tier: fast, size: 200}]}
     expect:
@@ -126,7 +126,7 @@ tests:
     export: configuration-document
     product: virtual-server
     operation: create
-    context: {evaluation_date: 2031-06-01}
+    context: {evaluation_date: 2025-06-01}
     input: {name: p-web-01, environment: "nimbus:prod", os_family: tux, vcpu: 4, ram: 16 GiB, cost_center: CC-4711,
             disks: [{id: sys, tier: standard, size: 40, role: system}]}
     expect:

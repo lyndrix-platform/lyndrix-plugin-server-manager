@@ -15,6 +15,7 @@ only come from ``context``.
 """
 from __future__ import annotations
 
+import datetime as dt
 from typing import Any, Iterable, Mapping
 
 from .diagnostics import EvalError
@@ -29,7 +30,7 @@ from .pricing import calculate_price
 from .rules import (
     RuleRunner, approval_fingerprint, fingerprint, match_approval, text_of,
 )
-from .timecalc import parse_instant, window_contains
+from .timecalc import compare, parse_instant, resolve_bound, window_contains
 from .values import Gap, is_gap, to_plain
 
 OPTIONS_FIELD = "options"
@@ -45,6 +46,52 @@ DEFAULT_WIDGETS = {
 def _concerns(paths: Iterable[str], field: str) -> bool:
     prefix = f"input.{field}"
     return any(p == prefix or p.startswith(prefix + ".") or p.startswith(prefix + "[") for p in paths)
+
+
+def _instant_text(value: Any) -> str:
+    """A date without a pointless midnight; a time of day only when there is one."""
+    if isinstance(value, dt.datetime):
+        if (value.hour, value.minute, value.second) == (0, 0, 0):
+            return value.date().isoformat()
+        return value.replace(microsecond=0).isoformat(sep=" ")
+    return str(to_plain(value))
+
+
+def describe_closed_window(window: Mapping[str, Any], purpose: str, at: Any, events: Mapping[str, Any] | None,
+                           calendars: Mapping[str, Any]) -> tuple[str, dict]:
+    """Message and period for an instant outside ``window``.
+
+    The message names the period so that the reader sees *when* the product is
+    available, not only that it is not available now.
+    """
+    start = resolve_bound(window.get("from"), events, calendars)
+    end = resolve_bound(window.get("until"), events, calendars)
+    known_start = start if start is not None and not is_gap(start) else None
+    known_end = end if end is not None and not is_gap(end) else None
+    name = f"'{window['id']}'"
+    if window.get("label"):
+        name = f"{name} ({text_of(window['label'])})"
+    end_note = "end inclusive" if window.get("until_inclusive", False) else "end exclusive"
+    before = False
+    if known_start is not None:
+        order = compare(at, known_start)
+        before = order < 0 or (order == 0 and not window.get("from_inclusive", True))
+    if before:
+        detail = f"it opens on {_instant_text(known_start)}"
+        if known_end is not None:
+            detail += f" and runs until {_instant_text(known_end)} ({end_note})"
+    elif known_end is not None:
+        detail = f"it ended on {_instant_text(known_end)} ({end_note})"
+        if known_start is not None:
+            detail = f"it ran from {_instant_text(known_start)} until {_instant_text(known_end)} ({end_note})"
+    else:
+        detail = "its period cannot be determined"
+    message = f"Not available for '{purpose}' on {_instant_text(at)}: window {name} — {detail}."
+    period = {"id": str(window["id"]),
+              "from": to_plain(known_start) if known_start is not None else None,
+              "until": to_plain(known_end) if known_end is not None else None,
+              "until_inclusive": bool(window.get("until_inclusive", False))}
+    return message, period
 
 
 class _Run:
@@ -543,8 +590,11 @@ class _Run:
             elif inside:
                 self.add(check_id, "window", "passed", code="WITHIN_WINDOW", scope="order")
             else:
-                self.add(check_id, "window", "failed", code="OUTSIDE_WINDOW", scope="order",
-                         message=f"Not available for '{entry['purpose']}' on {to_plain(at)} (window '{entry['window']}').")
+                window = runner.services.window(str(entry["window"]))
+                message, period = describe_closed_window(window, str(entry["purpose"]), at, runner.services.events,
+                                                         runner.services.calendars)
+                self.add(check_id, "window", "failed", code="OUTSIDE_WINDOW", scope="order", message=message,
+                         window=period)
         for approval in operation.get("approvals") or ():
             result = runner.result(f"operation:{operation['id']}:approval:{approval}", "operation", "requires_approval",
                                    severity="info", code="OPERATION_APPROVAL", scope="order",

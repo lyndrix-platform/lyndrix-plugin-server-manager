@@ -272,7 +272,7 @@ def test_catalog_release_is_stored_activated_and_compared(svc, tmp_path):
     # A new catalog version lowers a limit: 64 GiB at 8 vCPU is no longer allowed.
     changed = dict(files)
     changed["model.yml"] = changed["model.yml"].replace("ram_min: 8, ram_max: 64", "ram_min: 8, ram_max: 48")
-    changed["catalog.yml"] = changed["catalog.yml"].replace('"2031.1"', '"2031.2"')
+    changed["catalog.yml"] = changed["catalog.yml"].replace('"2026.2"', '"2026.3"')
     changed["tests/evaluation.yml"] = "tests: []\n"
     preview = svc.check_catalog(changed)
     assert preview["valid"] and preview["impact"]["checked"] == 1
@@ -281,7 +281,7 @@ def test_catalog_release_is_stored_activated_and_compared(svc, tmp_path):
     assert svc.catalog.active.content_hash == first_hash        # a dry run activates nothing
 
     activated = svc.store_release(changed, root, activate=True)
-    assert activated["activation"]["catalog"]["version"] == "2031.2"
+    assert activated["activation"]["catalog"]["version"] == "2026.3"
     # The stored server is not modified by the catalog update ...
     untouched = svc.get_server(server["id"])
     assert untouched["config"]["ram"] == {"value": 64, "unit": "GiB"} and untouched["catalog_hash"] == first_hash

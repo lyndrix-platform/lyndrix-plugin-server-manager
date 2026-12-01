@@ -7,7 +7,7 @@ schema_version: 3
 
 catalog:
   id: nimbus-demo
-  version: "2031.1"
+  version: "2026.2"
   label: Nimbus demo catalog
   mode: demo
 
