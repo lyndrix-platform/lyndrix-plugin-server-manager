@@ -11,13 +11,17 @@ import { ApprovalStatusBadge } from './components/ReviewPanel'
 import { ErrorView } from './components/ErrorView'
 import { Alert, Badge, Button, Card, ConfirmDialog, Ico, Spinner, ToneBadge, fieldLabel, mutedText } from './components/ui'
 
-const DEADLINE_TONE: Record<string, Tone> = { running: 'accent', paused: 'warning', overdue: 'error', not_started: 'neutral', unknown: 'warning' }
+const DEADLINE_TONE: Record<string, Tone> = { running: 'accent', paused: 'warning', overdue: 'error', not_started: 'neutral', unknown: 'warning', met: 'success', missed: 'error' }
 
 function StateTrail({ view }: { view: WorkflowView }) {
   const { t } = useTranslation('server_manager')
   const state = view.state
   if (!state) return null
   const states = view.states ?? []
+  // The server reports the states an expiry passed through (possibly none).
+  const labelOfState = (id: string) => states.find((s) => s.id === id)?.label ?? id
+  const hops = Array.isArray(state.expired_from) ? state.expired_from : state.expired_from ? [state.expired_from] : []
+  const expiredFrom = hops.map(labelOfState).join(', ')
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -25,7 +29,7 @@ function StateTrail({ view }: { view: WorkflowView }) {
         {!state.editable && <Badge color="var(--lx-text-muted)" icon="lock">{t('workflow.notEditable', { defaultValue: 'not editable' })}</Badge>}
         {state.entered_at && <span style={mutedText}>{t('workflow.since', { defaultValue: 'since {{at}}', at: formatDateTime(state.entered_at) })}</span>}
         {state.expires_at && <span style={{ ...mutedText, color: 'var(--lx-state-paused)' }}>{t('workflow.expires', { defaultValue: 'expires {{at}}', at: formatDateTime(state.expires_at) })}</span>}
-        {state.expired_from && <span style={mutedText}>{t('workflow.expiredFrom', { defaultValue: 'returned from {{state}} after expiry', state: state.expired_from })}</span>}
+        {expiredFrom && <span style={mutedText}>{t('workflow.expiredFrom', { defaultValue: 'returned from {{state}} after expiry', state: expiredFrom })}</span>}
       </div>
       {states.length > 1 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', fontSize: '0.7rem' }}>
@@ -154,9 +158,23 @@ function EvidenceCard({ view, busy, onAdd }: { view: WorkflowView; busy: boolean
   const [reference, setReference] = useState('')
   const entries = Object.entries(view.evidence ?? {})
   // Suggest the approval types that ask for evidence; any name can be typed.
-  const suggestions = view.approvals.filter((a) => a.evidence_required).map((a) => a.type)
+  const asked = view.evidence_names ?? []
+  const suggestions = Array.from(new Set([...asked.map((a) => a.name), ...view.approvals.filter((a) => a.evidence_required).map((a) => a.type)]))
+  const missing = asked.filter((a) => !(view.evidence ?? {})[a.name])
   return (
     <Card title={t('workflow.evidence', { defaultValue: 'Evidence' })} icon="description">
+      {missing.length > 0 && (
+        <div style={mutedText}>
+          {t('workflow.evidenceAsked', { defaultValue: 'Asked for on the way:' })}{' '}
+          {missing.map((a, i) => (
+            <React.Fragment key={a.name}>
+              {i > 0 && ', '}
+              <a href="#" onClick={(e) => { e.preventDefault(); setName(a.name) }} style={{ color: 'var(--lx-accent)' }}>{a.label}</a>
+              {' '}<span className="lx-mono">({a.name})</span>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
       {entries.length === 0
         ? <div style={mutedText}>{t('workflow.noEvidence', { defaultValue: 'No evidence on file.' })}</div>
         : entries.map(([key, e]) => (
@@ -333,6 +351,9 @@ export default function WorkflowPanel({ serverId, onChanged }: { serverId: numbe
                 </div>
               )}
               {view.state?.final && <div style={mutedText}>{t('workflow.final', { defaultValue: 'Final state — no further transitions.' })}</div>}
+              {!view.state?.final && view.transitions.length === 0 && (
+                <div style={mutedText}>{t('workflow.resting', { defaultValue: 'No step is open. To change or decommission this server, use "Edit configuration" and choose the operation there.' })}</div>
+              )}
               {(view.locked ?? []).length > 0 && (
                 <div style={{ fontSize: '0.72rem', color: 'var(--lx-text-muted)', display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
                   <Ico name="lock" size={14} />

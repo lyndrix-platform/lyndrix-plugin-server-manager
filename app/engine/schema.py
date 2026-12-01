@@ -502,7 +502,7 @@ SECTIONS: dict[str, Spec] = {
         "transitions": List(TRANSITION),
         "deadlines": List(Obj({
             "id": Ident(), "label": Text,
-            "starts_on": Ref("events"), "requires": Expr(),
+            "starts_on": Ref("events"), "ends_on": Ref("events"), "requires": Expr(),
             "duration": DURATION,
             "pause_when": Expr(), "restart_on": List(Ref("events")),
         }, required=("id", "starts_on", "duration"))),

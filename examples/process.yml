@@ -150,10 +150,11 @@ workflows:
           - {type: notify, message: "The server was decommissioned."}
     deadlines:
       # The delivery period starts with the confirmed order — never with the
-      # saved draft.
+      # saved draft — and is settled by the confirmed provisioning.
       - id: delivery
         label: Delivery period
         starts_on: order_confirmed
+        ends_on: provisioning_completed
         duration: {amount: 10, unit: business_days, calendar: business}
       # Relative to another event: data is deleted within 30 days after the
       # decommissioning was confirmed.

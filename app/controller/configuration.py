@@ -851,6 +851,18 @@ class ConfigurationMixin:
                 "events": dict(lifecycle.get("events") or {}), "locked": list(lifecycle.get("locked") or ()),
                 "evidence": dict(lifecycle.get("evidence") or {})}
 
+    @staticmethod
+    def _evidence_names(catalog: Catalog, workflow: Mapping[str, Any], operation: Any, actor: Actor) -> list[dict]:
+        """Evidence the steps of the current operation ask for, so that nobody has to guess a name."""
+        names: dict[str, str] = {}
+        for spec in workflow.get("transitions") or ():
+            if spec.get("operations") and str(operation) not in map(str, spec["operations"]):
+                continue
+            for name in (spec.get("requires") or {}).get("evidence") or ():
+                kind = catalog.get("approval_types", name) or {}
+                names.setdefault(str(name), text_of(kind.get("label"), actor.locale) or str(name))
+        return [{"name": name, "label": label} for name, label in names.items()]
+
     def workflow_view(self, server_id: int, actor: Actor) -> dict:
         """State, offered transitions (with reasons), approvals, deadlines and evidence of a server."""
         self._require_ready()
@@ -885,6 +897,7 @@ class ConfigurationMixin:
                    "expired_from": current["expired_from"]},
             states=[{"id": str(s["id"]), "label": text_of(s.get("label"), actor.locale) or str(s["id"])}
                     for s in workflow["states"]],
+            evidence_names=self._evidence_names(catalog, workflow, request.get("operation"), actor),
             transitions=wf.transitions(catalog, workflow, state=current["state"], actor_roles=actor.roles,
                                        evaluation=evaluation, instance=instance, context=request["context"],
                                        locale=actor.locale, operation=request.get("operation")),

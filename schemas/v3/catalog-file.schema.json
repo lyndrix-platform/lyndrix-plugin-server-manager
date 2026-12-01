@@ -8938,6 +8938,14 @@
                   ],
                   "type": "object"
                 },
+                "ends_on": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
+                  "type": [
+                    "string",
+                    "integer"
+                  ],
+                  "x-ref-section": "events"
+                },
                 "id": {
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}$",
                   "type": [

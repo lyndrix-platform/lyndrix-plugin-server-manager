@@ -72,11 +72,13 @@ derivations:
     relevance: [service]
 
   # ── virtual server ─────────────────────────────────────────────────────────
+  # Order items exist for a new order and a change; a decommissioning orders
+  # nothing.
   # The HA pair is a second, identical instance: every resource of the server
   # is ordered and priced twice. This costs money, so it is never added
   # silently — the user confirms it.
   - id: derive-ha-partner
-    applies_to: {products: [virtual-server]}
+    applies_to: {products: [virtual-server], operations: [create, change]}
     when: {in: [ha-pair, $input.options]}
     set: {instances: 2}
     items:
@@ -86,16 +88,16 @@ derivations:
       message: "The HA pair runs a second instance: compute, memory and storage are ordered and charged twice. Please confirm."
       required: true
   - id: derive-single-instance
-    applies_to: {products: [virtual-server]}
+    applies_to: {products: [virtual-server], operations: [create, change]}
     when: {not: {in: [ha-pair, $input.options]}}
     set: {instances: 1}
   - id: derive-storage-summary
-    applies_to: {products: [virtual-server]}
+    applies_to: {products: [virtual-server], operations: [create, change]}
     set:
       storage_total: {def: total_disk_capacity}
       storage_tiers: {def: disk_tiers}
   - id: derive-compute-items
-    applies_to: {products: [virtual-server]}
+    applies_to: {products: [virtual-server], operations: [create, change]}
     items:
       - {key: "compute", sku: "NB-CPU", label: vCPU, quantity: {mul: [$input.vcpu, $derived.instances]}, unit: vcpu}
       - {key: "memory", sku: "NB-RAM", label: Memory, unit: GiB,
@@ -105,7 +107,7 @@ derivations:
 
   # ── Atlas rack server ──────────────────────────────────────────────────────
   - id: derive-atlas-items
-    applies_to: {products: [atlas-server]}
+    applies_to: {products: [atlas-server], operations: [create, change]}
     items:
       - {key: "chassis", sku: "NB-ATL", label: Atlas chassis, quantity: 1, attrs: {platform: $input.platform}}
       - {key: "cores", sku: "NB-ATL-CPU", label: Processor cores, quantity: $input.total_cores, unit: core}
@@ -115,6 +117,7 @@ derivations:
   # ── shared resources ───────────────────────────────────────────────────────
   # Ordered once per cluster, not once per member.
   - id: derive-cluster-volume
+    applies_to: {operations: [create, change]}
     when: {is_set: $input.cluster}
     items:
       - key: "cluster-volume:{input.cluster}"

@@ -479,6 +479,11 @@ class _Run:
             offered |= {str(o) for o in group["options"]}
         offered -= {str(o) for o in spec.get("excluded") or ()}
         ok = True
+
+        def named(other_id: str) -> str:
+            """An option in the words of the catalog, not as its id."""
+            return text_of((catalog.get("options", other_id) or {}).get("label"), runner.locale) or other_id
+
         for option_id in effective:
             option = catalog.get("options", option_id)
             if option is None:
@@ -509,20 +514,20 @@ class _Run:
                 if needed not in effective:
                     ok = False
                     self.add(f"option:{option_id}:requires:{needed}", "option", "failed", code="OPTION_REQUIRES",
-                             paths=[path], message=f"{name} requires the option '{needed}'.",
-                             suggestions=[{"path": path, "add": needed, "message": f"Add '{needed}'."}])
+                             paths=[path], message=f"{name} requires the option '{named(needed)}'.",
+                             suggestions=[{"path": path, "add": needed, "message": f"Add '{named(needed)}'."}])
             for other in map(str, option.get("excludes") or ()):
                 if other in effective:
                     ok = False
                     self.add(f"option:{option_id}:excludes:{other}", "option", "failed", code="OPTION_EXCLUDES",
-                             paths=[path], message=f"{name} cannot be combined with '{other}'.",
-                             suggestions=[{"path": path, "remove": other, "message": f"Remove '{other}'."}])
+                             paths=[path], message=f"{name} cannot be combined with '{named(other)}'.",
+                             suggestions=[{"path": path, "remove": other, "message": f"Remove '{named(other)}'."}])
             for partner in map(str, option.get("coupled_with") or ()):
                 if partner not in effective:
                     ok = False
                     self.add(f"option:{option_id}:coupled:{partner}", "option", "failed", code="OPTION_COUPLED",
-                             paths=[path], message=f"{name} can only be selected together with '{partner}'.",
-                             suggestions=[{"path": path, "add": partner, "message": f"Add '{partner}'."}])
+                             paths=[path], message=f"{name} can only be selected together with '{named(partner)}'.",
+                             suggestions=[{"path": path, "add": partner, "message": f"Add '{named(partner)}'."}])
             before = set((self.existing or {}).get(OPTIONS_FIELD) or ())
             for replaced in map(str, option.get("replaces") or ()):
                 if replaced in before and option_id not in before:
@@ -531,8 +536,8 @@ class _Run:
                     if replaced in effective:
                         ok = False
                         self.add(f"option:{option_id}:replaces:{replaced}", "option", "failed", code="OPTION_REPLACES",
-                                 paths=[path], message=f"{name} replaces '{replaced}'; both cannot stay selected.",
-                                 suggestions=[{"path": path, "remove": replaced, "message": f"Remove '{replaced}'."}])
+                                 paths=[path], message=f"{name} replaces '{named(replaced)}'; both cannot stay selected.",
+                                 suggestions=[{"path": path, "remove": replaced, "message": f"Remove '{named(replaced)}'."}])
         for group in groups:
             members = [str(o) for o in group["options"]]
             count = sum(1 for o in members if o in effective)
@@ -598,7 +603,9 @@ class _Run:
         for approval in operation.get("approvals") or ():
             result = runner.result(f"operation:{operation['id']}:approval:{approval}", "operation", "requires_approval",
                                    severity="info", code="OPERATION_APPROVAL", scope="order",
-                                   message=f"This operation needs the approval '{approval}'.")
+                                   message="This operation needs the approval '%s'." % (
+                                       text_of((self.catalog.get("approval_types", approval) or {}).get("label"),
+                                               runner.locale) or approval))
             result["approval"] = {"type": str(approval), "subject": f"operation:{operation['id']}"}
             self.checks.append(result)
 

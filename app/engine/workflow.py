@@ -59,6 +59,10 @@ def current_state(catalog: Catalog, workflow: Mapping[str, Any], instance: Mappi
     return {"state": state_id, "entered_at": to_plain(entered), "expires_at": None, "expired_from": hops}
 
 
+_APPROVAL_STATUS = {"none": "not decided", "stale": "outdated by a change", "expired": "expired",
+                    "rejected": "rejected", "revoked": "revoked"}
+
+
 def transitions(catalog: Catalog, workflow: Mapping[str, Any], *, state: str, actor_roles: Iterable[str],
                 evaluation: Mapping[str, Any] | None, instance: Mapping[str, Any],
                 context: Mapping[str, Any], claimed: Mapping[str, Any] | None = None,
@@ -108,7 +112,9 @@ def transitions(catalog: Catalog, workflow: Mapping[str, Any], *, state: str, ac
             open_ = [a for a in evaluation["approvals"] if a["status"] != "granted"]
             if open_:
                 reasons.append({"code": "APPROVAL_PENDING",
-                                "message": "Open approvals: " + ", ".join(f"{a['type']} ({a['status']})" for a in open_)})
+                                "message": "Open approvals: " + ", ".join(
+                                    f"{a.get('label') or a['type']} ({_APPROVAL_STATUS.get(a['status'], a['status'])})"
+                                    for a in open_)})
         evidence = instance.get("evidence") or {}
         for name in requires.get("evidence") or ():
             if not evidence.get(str(name)):
@@ -204,7 +210,11 @@ def deadlines(catalog: Catalog, workflow: Mapping[str, Any], instance: Mapping[s
         duration = spec["duration"]
         due = add_duration(start, duration["amount"], duration["unit"], catalog.calendars.get(duration.get("calendar")))
         entry.update(started_at=to_plain(start), due_at=to_plain(due))
-        if is_gap(paused) or paused:
+        end = event_instant(events, str(spec["ends_on"])) if spec.get("ends_on") else None
+        if end is not None and not is_gap(end) and compare(end, start) >= 0:
+            # The awaited event happened: the deadline is settled, in time or late.
+            entry.update(ended_at=to_plain(end), status="met" if compare(end, due) <= 0 else "missed")
+        elif is_gap(paused) or paused:
             entry["status"] = "paused"
         elif now is not None and compare(parse_instant(now), due) > 0:
             entry["status"] = "overdue"
