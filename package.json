@@ -1,11 +1,11 @@
 {
   "name": "lyndrix-plugin-server-manager-ui",
   "private": true,
-  "version": "2.0.1",
+  "version": "2.0.2",
   "type": "module",
   "scripts": {
     "build": "vite build --config vite.ui.config.ts",
-    "dev":   "vite build --config vite.ui.config.ts --watch"
+    "dev": "vite build --config vite.ui.config.ts --watch"
   },
   "dependencies": {
     "react": "^18.3.1",
